@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Bang! Online</title>
+    <title>Картечь</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Rye&family=Alegreya:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
@@ -11,49 +11,84 @@
 </head>
 <body>
     <div id="toast" hidden></div>
+    <div id="modal" hidden></div>
+    <dialog id="card-details" aria-labelledby="card-details-name" aria-describedby="card-details-rule">
+        <img id="card-details-art" alt="">
+        <h2 id="card-details-name"></h2>
+        <p id="card-details-rule"></p>
+        <form method="dialog"><button autofocus>Закрыть</button></form>
+    </dialog>
 
-    <main id="login" class="screen">
-        <h1>Bang!</h1>
-        <p class="sub">Салун ждёт стрелков</p>
-        <input type="text" id="username" maxlength="16" placeholder="Имя ковбоя" autocomplete="off">
-        <button id="join-btn">Войти в город</button>
-    </main>
+    <dialog id="finish-dialog" aria-labelledby="finish-question">
+        <p id="finish-question">Завершить партию для всех и вернуться в комнату?</p>
+        <form method="dialog" class="actions">
+            <button autofocus>Продолжить игру</button>
+            <button id="confirm-finish">Завершить партию</button>
+        </form>
+    </dialog>
 
-    <main id="menu" class="screen" hidden>
-        <h1>Bang!</h1>
-        <p class="sub">Добро пожаловать, <strong id="hello"></strong></p>
-        <button id="create-btn">Открыть свой салун</button>
-        <div class="row">
-            <input type="text" id="code-input" maxlength="4" placeholder="Код салуна" autocomplete="off">
-            <button id="enter-btn">Войти</button>
-        </div>
-    </main>
-
-    <main id="lobby" class="screen" hidden>
-        <p class="sub">Код салуна — назовите его друзьям</p>
-        <p class="room-code" id="room-code"></p>
-        <ul id="player-list"></ul>
-        <p id="lobby-hint" class="note"></p>
-        <button id="start-btn" hidden>Начать игру</button>
-        <button id="leave-btn" class="ghost">Выйти из салуна</button>
-    </main>
+    <div class="saloon">
+        <header class="masthead"><h1>Картечь</h1></header>
+        <div class="arrival-art" aria-hidden="true"></div>
+        <main id="login" class="screen">
+            <h2>Вход в салун</h2>
+            <label for="username">Имя за столом</label>
+            <input type="text" id="username" maxlength="16" placeholder="Ваше имя" autocomplete="off">
+            <button id="join-btn">Продолжить</button>
+        </main>
+        <main id="menu" class="screen" hidden>
+            <h2>Выбор стола</h2>
+            <p class="sub">За столом вы — <strong id="hello"></strong></p>
+            <button id="create-btn">Создать комнату</button>
+            <label for="code-input">Присоединиться по коду</label>
+            <div class="row">
+                <input type="text" id="code-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="4 цифры" autocomplete="off">
+                <button id="enter-btn">Войти</button>
+            </div>
+        </main>
+        <main id="lobby" class="screen" hidden>
+            <h2>Ваша комната</h2>
+            <p class="sub">Код для друзей</p>
+            <p class="room-code" id="room-code"></p>
+            <ul id="player-list" aria-label="Игроки в комнате"></ul>
+            <p id="lobby-hint" class="note"></p>
+            <div class="row" id="bot-controls" hidden>
+                <button id="add-bot" class="ghost">Добавить бота</button>
+                <button id="remove-bot" class="ghost">Убрать бота</button>
+            </div>
+            <button id="start-btn" hidden>Начать игру</button>
+            <button id="leave-btn" class="ghost">Выйти из комнаты</button>
+        </main>
+    </div>
 
     <div id="game" hidden>
-        <section id="players"></section>
+        <section id="players">
+            <header class="board-header">
+                <h2>Картечь</h2>
+                <button id="finish-btn" hidden>Завершить партию</button>
+                <div class="board-piles"><span>Колода <b id="deck-count"></b></span>
+                    <span>Сброс <b id="discard-top"></b></span></div>
+            </header>
+            <div class="roster" id="roster"></div>
+        </section>
         <section id="status">
             <p id="prompt"></p>
             <div id="store" hidden></div>
             <div id="pick" hidden></div>
+            <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
             <div class="actions">
+                <button id="sid-btn" hidden>Способность: 2 карты → ❤️</button>
                 <button id="take-btn" hidden>Принять урон</button>
                 <button id="end-btn" hidden>Завершить ход</button>
                 <button id="again-btn" hidden>Вернуться в салун</button>
             </div>
         </section>
         <section id="hand-wrap">
-            <h3>Ваша рука</h3>
-            <p id="char-info" class="note"></p>
-            <div id="hand"></div>
+            <h3>Ваш персонаж и рука</h3>
+            <div class="hand-row">
+                <div id="char-info"></div>
+                <div id="hand"></div>
+            </div>
         </section>
         <section id="log-wrap">
             <h3>Журнал</h3>

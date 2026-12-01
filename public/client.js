@@ -12,8 +12,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 let myId = null;     // публичный id игрока (приходит с сервера)
 let S = null;        // последнее состояние игры
 let sel = null;      // выбранная карта, которой нужна цель
-let pickFor = null;  // {card, target} для «Паники» и «Красотки»
+let pickFor = null;  // {card, target} для «Ловкая рука» и «Скандал»
 let inGame = false;
+let prevHp = {};     // для анимации урона
+let prevHand = null; // для анимации раздачи карт
+let sidPick = null;  // выбранные карты для способности персонажа
 
 const show = id => ['login', 'menu', 'lobby', 'game'].forEach(s => { $(s).hidden = s !== id; });
 function toast(m) {
@@ -34,14 +37,29 @@ $('create-btn').onclick = () => socket.emit('createRoom');
 const enter = () => socket.emit('joinRoom', $('code-input').value);
 $('enter-btn').onclick = enter;
 $('code-input').onkeydown = e => { if (e.key === 'Enter') enter(); };
+$('add-bot').onclick = () => socket.emit('changeBots', 1);
+$('remove-bot').onclick = () => socket.emit('changeBots', -1);
 $('start-btn').onclick = () => socket.emit('requestStartGame');
 $('leave-btn').onclick = () => socket.emit('leaveRoom');
+let hostedGame = null;
+$('finish-btn').onclick = () => {
+    if (hostedGame && socket.connected) $('finish-dialog').showModal();
+};
+$('confirm-finish').onclick = () => {
+    if (hostedGame && socket.connected) socket.emit('finishGame', hostedGame);
+};
 $('again-btn').onclick = () => socket.emit('backToLobby');
 $('end-btn').onclick = () => socket.emit('endTurn');
+$('sid-btn').onclick = () => { sidPick = sidPick ? null : []; sel = null; pickFor = null; render(); };
 $('take-btn').onclick = () => socket.emit('respond', { cardId: null });
 
 socket.on('errorMsg', toast);
-socket.on('disconnect', () => toast('Связь потеряна, переподключаемся…'));
+socket.on('disconnect', () => {
+    hostedGame = null;
+    $('finish-dialog').close();
+    $('finish-btn').hidden = true;
+    toast('Связь потеряна, переподключаемся…');
+});
 socket.on('noSession', () => { myId = null; inGame = false; S = null; show('login'); });
 socket.on('session', d => {
     myId = d.pid;
@@ -50,13 +68,24 @@ socket.on('session', d => {
 });
 socket.on('left', () => { inGame = false; S = null; show('menu'); });
 socket.on('room', d => {
+    const nextHostedGame = d.host === myId ? d.gameId : null;
+    if (hostedGame !== nextHostedGame) $('finish-dialog').close();
+    hostedGame = nextHostedGame;
+    if (!d.inGame) {
+        $('card-details').close();
+        $('modal').hidden = true;
+        sidPick = null;
+    }
     if (d.inGame) return;   // дальше работает событие state
-    inGame = false; S = null; sel = null; pickFor = null;
+    inGame = false; S = null; sel = null; pickFor = null; prevHp = {}; prevHand = null;
     show('lobby');
     $('room-code').textContent = d.code;
     $('player-list').innerHTML = d.members
-        .map(m => `<li>🤠 ${esc(m.name)}${m.online ? '' : ' <span class="off">(нет связи)</span>'}</li>`).join('');
+        .map(m => `<li>${esc(m.name)}${m.online ? '' : ' <span class="off">(нет связи)</span>'}</li>`).join('');
     const host = d.host === myId, ready = d.members.filter(m => m.online).length;
+    $('bot-controls').hidden = !host;
+    $('add-bot').hidden = d.members.length >= d.max;
+    $('remove-bot').hidden = !d.members.some(m => m.bot);
     $('start-btn').hidden = !(host && ready >= d.min);
     $('lobby-hint').textContent = ready < d.min
         ? `Ждём игроков: нужно минимум ${d.min}`
@@ -66,22 +95,40 @@ socket.on('room', d => {
 // ---------- игра ----------
 socket.on('state', s => {
     inGame = true; S = s;
-    if (sel && (s.turn !== myId || s.pending || !s.me.hand.some(c => c.id === sel.id))) sel = null;
-    if (s.turn !== myId || s.pending) pickFor = null;
+    if (sel && (!s.me.hand.some(c => c.id === sel.id) || cardAction(sel) !== 'target')) sel = null;
+    if (!sel || (pickFor && !validTarget(sel, s.players.find(p => p.id === pickFor.target.id)))) pickFor = null;
     show('game'); render();
 });
 
-function validTarget(p) {
-    if (!sel || !p.alive || p.id === myId) return false;
-    if (sel.key === 'BANG') return p.dist <= S.range;
-    if (sel.key === 'PANIC') return p.dist <= 1;
-    if (sel.key === 'PRISON') return p.role !== 'Шериф';
+function validTarget(card, player) {
+    if (!card || !player?.alive || player.id === myId) return false;
+    if (card.key === 'BANG') return player.dist <= S.range;
+    if (card.key === 'PRISON') return player.role !== 'Шериф' && !player.table.some(c => c.key === 'PRISON');
+    if (card.key === 'PANIC' && player.dist > 1) return false;
+    if (card.key === 'PANIC' || card.key === 'CAT_BALOU') return player.handCount > 0 || player.table.length > 0;
     return true;
+}
+
+function cardAction(card) {
+    const me = S.players.find(player => player.id === myId);
+    if (S.winner || !me?.alive) return null;
+    if (sidPick) return 'ability';
+
+    const pending = S.pending;
+    if (pending) return pending.cur === myId && pending.need === card.key ? 'respond' : null;
+    if (S.turn !== myId) return null;
+    if (S.phase === 'discard') return 'discard';
+    if (S.phase !== 'play' || card.key === 'MISSED') return null;
+    if (card.key === 'BEER' && (me.hp >= me.maxHp || S.players.filter(p => p.alive).length <= 2)) return null;
+    if (card.key === 'BANG' && S.bangUsed && me.char.key !== 'WILLY' && !me.table.some(c => c.key === 'VOLCANIC')) return null;
+    if (card.type === 'blue' && !card.target && card.action !== 'weapon' && me.table.some(c => c.key === card.key)) return null;
+    if (card.target) return S.players.some(player => validTarget(card, player)) ? 'target' : null;
+    return 'play';
 }
 
 function onSeat(id) {
     const p = S.players.find(x => x.id === id);
-    if (!sel || !validTarget(p)) return;
+    if (!sel || cardAction(sel) !== 'target' || !validTarget(sel, p)) return;
     if (sel.key === 'PANIC' || sel.key === 'CAT_BALOU') { pickFor = { card: sel, target: p }; return render(); }
     socket.emit('playCard', { cardId: sel.id, targetId: id });
     sel = null;
@@ -93,12 +140,23 @@ function doPick(pick) {
 }
 
 function onCard(c) {
-    if (S.winner) return;
-    const pd = S.pending;
-    if (pd) { if (pd.cur === myId && pd.need === c.key) socket.emit('respond', { cardId: c.id }); return; }
-    if (S.turn !== myId) return;
-    if (S.phase === 'discard') return socket.emit('discardCard', { cardId: c.id });
-    if (c.target) { sel = sel && sel.id === c.id ? null : c; pickFor = null; return render(); }
+    const action = cardAction(c);
+    if (!action) return;
+    if (action === 'ability') {
+        sidPick = sidPick.includes(c.id) ? sidPick.filter(x => x !== c.id) : [...sidPick, c.id];
+        if (sidPick.length === 2) { socket.emit('ability', { ids: sidPick }); sidPick = null; }
+        return render();
+    }
+    if (action === 'respond') return socket.emit('respond', { cardId: c.id });
+    if (action === 'discard') return socket.emit('discardCard', { cardId: c.id });
+    if (action === 'target') {
+        sel = sel?.id === c.id ? null : c;
+        pickFor = null;
+        render();
+        if (sel) $('targets').querySelector('button')?.focus();
+        else $('hand').querySelectorAll('.card')[S.me.hand.indexOf(c)]?.focus();
+        return;
+    }
     socket.emit('playCard', { cardId: c.id });
 }
 
@@ -107,60 +165,179 @@ const nameOf = id => (S.players.find(p => p.id === id) || {}).name || '?';
 function promptText() {
     const s = S, pd = s.pending;
     if (s.winner) return `🏆 Победа: ${s.winner}`;
+    const myCharacter = s.players.find(p => p.id === myId).char.name;
+    if (sidPick) return `${myCharacter}: выберите две карты для сброса`;
     if (pd) {
         const mine = pd.cur === myId;
-        if (pd.type === 'store') return mine ? 'Выберите карту из магазина' : `Из магазина выбирает ${nameOf(pd.cur)}`;
+        if (pd.type === 'draw') return mine
+            ? `${myCharacter}: ${pd.kind === 'KIT' ? 'верните одну из трёх карт на верх колоды' : 'откуда взять первую карту?'}`
+            : `${nameOf(pd.cur)} берёт карты`;
+        if (pd.type === 'store') return mine ? 'Выберите карту с ярмарки' : `На ярмарке выбирает ${nameOf(pd.cur)}`;
         if (!mine) return `Ждём ответа: ${nameOf(pd.cur)}`;
-        if (pd.type === 'bang') return `${nameOf(pd.from)} стреляет в вас! Сыграйте «Мимо!» или примите урон`;
-        if (pd.type === 'gatling') return 'Гатлинг! Сыграйте «Мимо!» или примите урон';
-        if (pd.type === 'indians') return 'Индейцы! Сбросьте «Бэнг!» или примите урон';
-        return 'Дуэль! Сбросьте «Бэнг!» или примите урон';
+        if (pd.type === 'bang') return `${nameOf(pd.from)} стреляет в вас! Сыграйте «За укрытие» или примите урон`;
+        if (pd.type === 'gatling') return 'Шквал огня! Сыграйте «За укрытие» или примите урон';
+        if (pd.type === 'indians') return 'Налёт! Сбросьте «На мушке» или примите урон';
+        return 'Один на один! Сбросьте «На мушке» или примите урон';
     }
     if (s.turn !== myId) return `Ходит ${nameOf(s.turn)}`;
     if (s.phase === 'discard') return 'Сбросьте лишние карты: в руке не больше, чем здоровья';
     if (pickFor) return `Что взять у ${pickFor.target.name}?`;
+    if (sel?.key === 'BANG') return `Выберите цель для выстрела. Дальность оружия: ${s.range}`;
     if (sel) return `Выберите цель для «${sel.name}»`;
     return 'Ваш ход — играйте карты';
 }
 
-const cardHTML = c => `<div class="ic">${c.icon}</div><div class="nm">${esc(c.name)}</div><div class="sr">${esc(c.rank)}${c.suit}</div>`;
+const CARD_INFO = {
+    BANG: 'Выстрел по игроку в пределах дальности. Один раз за ход.',
+    MISSED: 'Отменяет выстрел «На мушке» или «Шквал огня».',
+    BEER: 'Восстанавливает 1 ❤️. Не действует, когда осталось двое.',
+    CAT_BALOU: 'Выбранный игрок сбрасывает карту из руки или со стола.',
+    PANIC: 'Заберите карту у игрока на расстоянии 1 (из руки или со стола).',
+    DUEL: 'По очереди сбрасывайте «На мушке». Кто не смог — теряет ❤️.',
+    STAGECOACH: 'Возьмите 2 карты из колоды.',
+    INDIANS: 'Все остальные сбрасывают «На мушке» или теряют ❤️.',
+    GENERAL_STORE: 'Откройте по карте на каждого игрока, каждый берёт одну.',
+    WELLS_FARGO: 'Возьмите 3 карты из колоды.',
+    GATLING: 'Выстрел по всем остальным. Нужна карта «За укрытие».',
+    SALOON: 'Все игроки восстанавливают 1 ❤️.',
+    MUSTANG: 'Другие видят вас на расстоянии +1.',
+    SCOPE: 'Вы видите всех на расстоянии −1.',
+    BARREL: 'При выстреле вскройте карту: ♥ — выстрел мимо.',
+    PRISON: 'На любого, кроме шерифа: в начале хода вскрывается карта, не ♥ — ход пропущен.',
+    DYNAMITE: 'В начале хода вскройте карту: ♠ 2–9 — взрыв (−3 ❤️), иначе заряд идёт дальше.',
+    VOLCANIC: 'Оружие, дальность 1. Любое число «На мушке» за ход.',
+    SCHOFIELD: 'Оружие, дальность 2.',
+    REMINGTON: 'Оружие, дальность 3.',
+    CARBINE: 'Оружие, дальность 4.',
+    WINCHESTER: 'Оружие, дальность 5.'
+};
+const CHAR_ICON = {
+    BART: '🤠', BLACKJACK: '🎰', CALAMITY: '👩‍🌾', GRINGO: '🌵', JOURDONNAIS: '🛡️', PAUL: '🏇', ROSE: '🔭', SLAB: '🔪',
+    SUZY: '👩‍🦰', SAM: '🦅', WILLY: '👦', KIT: '🧭', LUCKY: '🍀', PEDRO: '🧔', JESSE: '🤝', SID: '🩹'
+};
+const ROLE_CLS = { 'Шериф': 'sheriff', 'Бандит': 'outlaw', 'Ренегат': 'renegade', 'Помощник': 'deputy' };
+
+const CARD_ACTION_LABEL = {
+    ability: 'Выбрать для способности', respond: 'Ответить', discard: 'Сбросить',
+    target: 'Выбрать цель', play: 'Сыграть',
+};
+
+function cardArtUrl(card) {
+    return 'cards/' + (card.printedKey || card.key).toLowerCase() + '.jpg';
+}
+
+function openCardDetails(card) {
+    $('card-details-art').src = cardArtUrl(card);
+    $('card-details-name').textContent = `${card.name} · ${card.rank}${card.suit}`;
+    $('card-details-rule').textContent = CARD_INFO[card.key] || '';
+    $('card-details').showModal();
+}
+
+const cardHTML = c => `<div class="sr ${c.suit === '♥' || c.suit === '♦' ? 'red' : ''}">${esc(c.rank)}<br>${c.suit}</div>
+    <div class="art"><img src="${esc(cardArtUrl(c))}" alt="" draggable="false"></div><div class="nm">${esc(c.name)}</div>
+    <div class="rule">${esc(CARD_INFO[c.key] || '')}</div>`;
+
+// Карточка персонажа
+const PORTRAITS = {
+    BART: 'bart', BLACKJACK: 'blackjack', CALAMITY: 'calamity', GRINGO: 'gringo',
+    JOURDONNAIS: 'jourdonnais', PAUL: 'paul', ROSE: 'rose', SLAB: 'slab',
+    SUZY: 'suzy', SAM: 'sam', WILLY: 'willy', KIT: 'kit',
+    LUCKY: 'lucky', PEDRO: 'pedro', JESSE: 'jesse', SID: 'sid',
+};
+function portrait(key) {
+    const file = PORTRAITS[key];
+    return file ? `<img class="portrait" src="portraits/${file}.jpg" alt="">` : "";
+}
+
+const charCard = (p, big) => `<div class="ccard ${big ? 'big' : ''}">
+    <div class="cc-hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
+    <div class="cc-art">${portrait(p.char.key) || CHAR_ICON[p.char.key] || '🤠'}</div>
+    <div class="cc-name">${esc(p.char.name)}</div>
+    <div class="cc-desc">${esc(p.char.desc)}</div>
+    ${p.role ? `<div class="cc-role role ${ROLE_CLS[p.role] || ''}">${esc(p.role)}</div>` : ''}
+</div>`;
+
+function openChar(p) {
+    const m = $('modal');
+    m.innerHTML = charCard(p, true) + p.table.map(c => `<div class="card small ${c.type}">${cardHTML(c)}</div>`).join('');
+    m.hidden = false;
+}
+$('modal').onclick = () => { $('modal').hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('modal').hidden = true; });
 
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
 
-    $('players').innerHTML = s.players.map(p => {
-        const target = sel && validTarget(p);
-        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
+    const roleCls = { 'Шериф': 'sheriff', 'Бандит': 'outlaw', 'Ренегат': 'renegade', 'Помощник': 'deputy' };
+    const seats = s.players.map(p => {
+        const target = !pickFor && validTarget(sel, p);
+        const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
+        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
             <div class="nm">${esc(p.name)}${p.id === myId ? ' (вы)' : ''}</div>
-            <div class="role">${p.role ? esc(p.role) : '❓ скрыто'}</div>
-            <div title="${esc(p.char.desc)}" style="font-style:italic;font-size:.9rem">${esc(p.char.name)}</div>
-            <div>${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
-            <div>🃏 ${p.handCount}${p.dist ? ` · 📏 ${p.dist}` : ''}</div>
-            <div class="tbl">${p.table.map(c => `<span title="${esc(c.name)}">${c.icon}</span>`).join('')}</div>
+            <div class="role ${roleCls[p.role] || ''}">${p.role ? esc(p.role) : '❓ скрыто'}</div>
+            <button type="button" class="chr" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
+            <div class="hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
+            <div class="meta">🃏 ${p.handCount}${p.dist ? ` · 📏 ${p.dist}` : ''}</div>
+            <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
         </div>`;
     }).join('');
+    $('deck-count').textContent = s.deckCount;
+    $('discard-top').textContent = s.discardTop?.name || 'пуст';
+    $('roster').innerHTML = seats;
+    s.players.forEach(p => { prevHp[p.id] = p.hp; });
     document.querySelectorAll('.seat').forEach(el => {
-        el.onclick = () => onSeat(el.dataset.id);
-        el.onkeydown = e => { if (e.key === 'Enter') onSeat(el.dataset.id); };
+        el.onclick = event => {
+            const item = event.target.closest('.equipment');
+            const player = s.players.find(p => p.id === el.dataset.id);
+            if (item && !validTarget(sel, player)) {
+                openCardDetails(player.table.find(card => card.id === item.dataset.card));
+                return;
+            }
+            onSeat(el.dataset.id);
+        };
+        el.onkeydown = e => { if (e.target === el && e.key === 'Enter') onSeat(el.dataset.id); };
     });
 
     $('prompt').textContent = promptText();
     const mc = s.players.find(p => p.id === myId);
-    $('char-info').textContent = mc ? `${mc.char.name}: ${mc.char.desc}` : '';
+    $('char-info').innerHTML = mc ? charCard(mc) : '';
+    document.querySelectorAll('.seat .chr').forEach(el => {
+        el.onclick = e => {
+            const p = S.players.find(x => x.id === el.closest('.seat').dataset.id);
+            if (!pickFor && validTarget(sel, p)) return;   // выбираем цель — клик идёт на игрока
+            e.stopPropagation(); openChar(p);
+        };
+    });
     $('end-btn').hidden = !myTurn;
-    $('take-btn').hidden = !(s.pending && s.pending.cur === myId && s.pending.type !== 'store');
+    $('take-btn').hidden = !(s.pending && s.pending.cur === myId && s.pending.type !== 'store' && s.pending.type !== 'draw');
     $('again-btn').hidden = !s.winner;
+    $('finish-btn').hidden = !hostedGame || !!s.winner;
+    if (s.winner) $('finish-dialog').close();
 
     const store = $('store');
-    store.hidden = !(s.pending && s.pending.type === 'store');
+    store.hidden = !(s.pending && s.pending.cards);
     store.innerHTML = '';
     if (!store.hidden) s.pending.cards.forEach(c => {
         const b = document.createElement('button');
         b.className = 'card small ' + c.type;
         b.innerHTML = cardHTML(c);
-        b.onclick = () => { if (s.pending.cur === myId) socket.emit('pickStore', { cardId: c.id }); };
+        b.onclick = () => { if (s.pending.cur === myId) socket.emit(s.pending.type === 'store' ? 'pickStore' : 'drawChoice', { cardId: c.id }); };
         store.appendChild(b);
     });
+
+    const targets = $('targets');
+    targets.replaceChildren();
+    const eligible = sel && !pickFor ? s.players.filter(player => validTarget(sel, player)) : [];
+    targets.hidden = eligible.length === 0;
+    for (const player of eligible) {
+        const label = sel.key === 'BANG' ? `${player.name} · расстояние ${player.dist}` : player.name;
+        targets.append(btn(label, () => onSeat(player.id)));
+    }
+    if (eligible.length) {
+        const cancel = btn('Отмена', () => onCard(sel));
+        cancel.className = 'ghost';
+        targets.append(cancel);
+    }
 
     const pick = $('pick');
     pick.hidden = !pickFor;
@@ -172,15 +349,57 @@ function render() {
         pick.appendChild(btn('Отмена', () => { pickFor = null; sel = null; render(); }));
     }
 
-    const hand = $('hand');
-    hand.innerHTML = '';
-    s.me.hand.forEach(c => {
-        const b = document.createElement('button');
-        b.className = `card ${c.type} ${sel && sel.id === c.id ? 'sel' : ''}`;
-        b.innerHTML = cardHTML(c);
-        b.onclick = () => onCard(c);
-        hand.appendChild(b);
-    });
+    const d = s.pending;
+    if (d && d.type === 'draw' && d.cur === myId && d.kind !== 'KIT') {
+        pick.hidden = false; pick.innerHTML = '';
+        pick.appendChild(btn('📚 Из колоды', () => socket.emit('drawChoice', { mode: 'deck' })));
+        if (d.kind === 'PEDRO' && s.discardTop) pick.appendChild(btn(`🗑️ Из сброса: ${s.discardTop.icon} ${s.discardTop.name}`, () => socket.emit('drawChoice', { mode: 'discard' })));
+        if (d.kind === 'JESSE') s.players.filter(p => p.alive && p.id !== myId && p.handCount)
+            .forEach(p => pick.appendChild(btn(`🃏 У ${p.name}`, () => socket.emit('drawChoice', { targetId: p.id }))));
+    }
 
+    const canSid = !!mc && mc.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 && !s.winner &&
+        (myTurn || (d && d.cur === myId && d.type !== 'store' && d.type !== 'draw'));
+    if (!canSid) sidPick = null;
+    $('sid-btn').hidden = !canSid;
+    $('sid-btn').textContent = sidPick ? 'Отмена' : 'Способность: 2 карты → ❤️';
+
+    const hand = $('hand');
+    hand.replaceChildren();
+    for (const c of s.me.hand) {
+        const action = cardAction(c);
+        const selected = sel?.id === c.id || !!sidPick?.includes(c.id);
+        const item = document.createElement('div');
+        item.className = 'hand-card';
+        const play = document.createElement('button');
+        play.className = `card ${c.type}`;
+        play.classList.toggle('sel', selected);
+        play.classList.toggle('new', !!prevHand && !prevHand.has(c.id));
+        play.disabled = !action;
+        const label = CARD_ACTION_LABEL[action];
+        const effectiveName = c.key === 'MISSED' ? 'За укрытие' : c.key === 'BANG' ? 'На мушке' : c.name;
+        const alternate = effectiveName === c.name ? '' : ` как «${effectiveName}»`;
+        const instruction = label ? `${label.toLowerCase()}${alternate}` : 'сейчас недоступна';
+        play.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit} — ${instruction}`);
+        if (action === 'target' || action === 'ability') play.setAttribute('aria-pressed', selected);
+        play.innerHTML = cardHTML(c);
+        if (action === 'respond' || action === 'target' || action === 'discard' || action === 'ability') {
+            const rule = play.querySelector('.rule');
+            rule.classList.add('alternate');
+            rule.textContent = `${label}${alternate}`;
+        }
+        play.onclick = () => onCard(c);
+
+        const info = btn('ⓘ', () => {
+            info.focus({ preventScroll: true });
+            openCardDetails(c);
+        });
+        info.className = 'card-info';
+        info.setAttribute('aria-label', `Описание карты «${c.name}»`);
+        item.append(play, info);
+        hand.append(item);
+    }
+
+    prevHand = new Set(s.me.hand.map(c => c.id));
     $('log').innerHTML = s.log.slice().reverse().map(l => `<div>${esc(l)}</div>`).join('');
 }

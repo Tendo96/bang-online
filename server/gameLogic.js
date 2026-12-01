@@ -11,30 +11,30 @@ const rolesPool = {
 
 // target: кого нужно выбрать — 'range' (в дальности оружия), 'dist1' (расстояние 1), 'any' (любой другой игрок)
 const cardTypes = {
-    BANG:          { name: 'Бэнг!',       type: 'brown', icon: '🔫', target: 'range' },
-    MISSED:        { name: 'Мимо!',       type: 'brown', icon: '🛡️' },
-    BEER:          { name: 'Пиво',        type: 'brown', icon: '🍺' },
-    CAT_BALOU:     { name: 'Красотка',    type: 'brown', icon: '💃', target: 'any' },
-    PANIC:         { name: 'Паника!',     type: 'brown', icon: '🖐️', target: 'dist1' },
-    DUEL:          { name: 'Дуэль',       type: 'brown', icon: '⚔️', target: 'any' },
-    STAGECOACH:    { name: 'Дилижанс',    type: 'brown', icon: '🐴' },
-    INDIANS:       { name: 'Индейцы!',    type: 'brown', icon: '🪶' },
-    GENERAL_STORE: { name: 'Магазин',     type: 'brown', icon: '🛒' },
-    WELLS_FARGO:   { name: 'Уэллс Фарго', type: 'brown', icon: '📦' },
-    GATLING:       { name: 'Гатлинг',     type: 'brown', icon: '💥' },
-    SALOON:        { name: 'Салун',       type: 'brown', icon: '🍷' },
+    BANG:          { name: 'На мушке',       type: 'brown', icon: '🔫', target: 'range' },
+    MISSED:        { name: 'За укрытие',       type: 'brown', icon: '🛡️' },
+    BEER:          { name: 'Кружка эля',        type: 'brown', icon: '🍺' },
+    CAT_BALOU:     { name: 'Скандал',    type: 'brown', icon: '💃', target: 'any' },
+    PANIC:         { name: 'Ловкая рука',     type: 'brown', icon: '🖐️', target: 'dist1' },
+    DUEL:          { name: 'Один на один',       type: 'brown', icon: '⚔️', target: 'any' },
+    STAGECOACH:    { name: 'Почтовый рейс',    type: 'brown', icon: '🐴' },
+    INDIANS:       { name: 'Налёт',    type: 'brown', icon: '🪶' },
+    GENERAL_STORE: { name: 'Ярмарка',     type: 'brown', icon: '🛒' },
+    WELLS_FARGO:   { name: 'Ценный груз', type: 'brown', icon: '📦' },
+    GATLING:       { name: 'Шквал огня',     type: 'brown', icon: '💥' },
+    SALOON:        { name: 'За мой счёт',       type: 'brown', icon: '🍷' },
 
-    MUSTANG:  { name: 'Мустанг', type: 'blue', icon: '🐎' },
-    SCOPE:    { name: 'Прицел',  type: 'blue', icon: '🔭' },
-    BARREL:   { name: 'Бочка',   type: 'blue', icon: '🛢️' },
-    PRISON:   { name: 'Тюрьма',  type: 'blue', icon: '🔒', target: 'any' },
-    DYNAMITE: { name: 'Динамит', type: 'blue', icon: '🧨' },
+    MUSTANG:  { name: 'Вороной', type: 'blue', icon: '🐎' },
+    SCOPE:    { name: 'Подзорная труба',  type: 'blue', icon: '🔭' },
+    BARREL:   { name: 'Дубовая бочка',   type: 'blue', icon: '🛢️' },
+    PRISON:   { name: 'Под арестом',  type: 'blue', icon: '🔒', target: 'any' },
+    DYNAMITE: { name: 'Пороховой заряд', type: 'blue', icon: '🧨' },
 
-    VOLCANIC:   { name: 'Волканик',  type: 'blue', action: 'weapon', range: 1, icon: '🌋' },
-    SCHOFIELD:  { name: 'Скофилд',   type: 'blue', action: 'weapon', range: 2, icon: '🗡️' },
-    REMINGTON:  { name: 'Ремингтон', type: 'blue', action: 'weapon', range: 3, icon: '🎯' },
-    CARBINE:    { name: 'Карабин',   type: 'blue', action: 'weapon', range: 4, icon: '🏹' },
-    WINCHESTER: { name: 'Винчестер', type: 'blue', action: 'weapon', range: 5, icon: '🦅' }
+    VOLCANIC:   { name: 'Трещотка',  type: 'blue', action: 'weapon', range: 1, icon: '🌋' },
+    SCHOFIELD:  { name: 'Верный друг',   type: 'blue', action: 'weapon', range: 2, icon: '🗡️' },
+    REMINGTON:  { name: 'Ястреб', type: 'blue', action: 'weapon', range: 3, icon: '🎯' },
+    CARBINE:    { name: 'Следопыт',   type: 'blue', action: 'weapon', range: 4, icon: '🏹' },
+    WINCHESTER: { name: 'Горизонт', type: 'blue', action: 'weapon', range: 5, icon: '🦅' }
 };
 
 // Классическая колода — ровно 80 карт

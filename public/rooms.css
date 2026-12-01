@@ -1,6 +1,53 @@
-.room-code { font-family: Rye, Georgia, serif; font-size: 3rem; letter-spacing: .3em; color: var(--brass); margin: 0; padding-left: .3em; }
-.off { opacity: .6; font-size: .85em; }
-.row { display: flex; gap: 8px; }
-.row input { flex: 1; min-width: 0; text-transform: uppercase; }
 .ghost { background: transparent; }
 .ghost:hover { background: #4a2e1a; }
+
+body:has(.screen:not([hidden])) {
+    min-height: 100svh; display: grid; place-items: center; padding: clamp(14px, 5vw, 64px);
+    background: radial-gradient(ellipse at 45% 35%, #4f392a, #251c17 80%);
+}
+.saloon {
+    --paper: #f2e2c1; --print: #36261e; --rust: #833924;
+    width: min(100%, 940px); padding: clamp(18px, 4.5vw, 58px);
+    display: grid; grid-template-columns: 1.15fr 1fr; align-items: center;
+    gap: clamp(20px, 4vw, 44px); color: var(--print);
+    background: linear-gradient(112deg, #f8eacc, var(--paper) 60%, #e6cda5);
+    border: 1px solid #cdb186; outline: 1px solid #98754e; outline-offset: -8px;
+    box-shadow: 0 18px 65px #140e0a77;
+}
+.saloon:not(:has(.screen:not([hidden]))) { display: none; }
+.masthead {
+    grid-column: 1 / -1; text-align: center; padding: .4em 0 .65em;
+    border-top: 1px solid #967b58; border-bottom: 4px double #775c40;
+}
+.masthead h1 {
+    color: var(--print); font: bold clamp(32px, 7.2vw, 84px)/1 Georgia, serif;
+    letter-spacing: -.055em; text-shadow: none;
+}
+.arrival-art {
+    align-self: stretch; min-height: 230px;
+    background: center / contain no-repeat url("cards/stagecoach.jpg");
+    mix-blend-mode: multiply;
+}
+.saloon .screen {
+    width: 100%; max-width: none; padding: 0; margin: 0; text-align: left;
+    gap: 12px; overflow-wrap: anywhere;
+}
+.screen h2 { margin: 0 0 5px; font: bold clamp(25px, 3vw, 37px)/1.1 Georgia, serif; }
+.screen label { margin-top: 4px; font-weight: 700; }
+.screen input { min-width: 0; width: 100%; background: #fff6e5; border: 1px solid #927553; color: var(--print); text-align: left; }
+.screen input, .screen button { border-radius: 3px; min-height: 46px; }
+.screen button { border: 1px solid var(--rust); background: var(--rust); color: #fff7e7; }
+.screen button:hover { background: #662c1b; }
+.screen .ghost { color: var(--rust); background: transparent; }
+.screen .ghost:hover { background: #e2caa3; }
+.screen .sub, .screen .note { color: #594430; opacity: 1; }
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; text-transform: uppercase; }
+.room-code { margin: -.2em 0 0; font: bold 2.6rem/1.2 Georgia, serif; letter-spacing: .16em; }
+.screen #player-list li { padding: 6px 0; border-bottom: 1px solid #af9270; font-weight: 700; }
+.off { font-size: .85em; font-weight: 400; }
+@media (max-width: 620px) {
+    .saloon { grid-template-columns: minmax(0,1fr); gap: 16px; }
+    .arrival-art { height: clamp(80px, 24vw, 145px); min-height: 0; }
+    .saloon:has(#lobby:not([hidden])) .arrival-art { display: none; }
+}

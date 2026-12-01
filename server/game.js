@@ -45,11 +45,16 @@ class Game {
     }
 
     // «Вскрыть» верхнюю карту колоды (draw!)
-    flip() {
-        const c = this.draw(1)[0];
-        if (!c) return { rank: '?', suit: '' };
-        this.discard.push(c);
-        return c;
+    // Отис Подкова вскрывает две карты и берёт ту, что ему выгоднее (good — условие успеха)
+    flip(who, good) {
+        const lucky = who?.char === 'LUCKY' && good;
+        const cards = this.draw(lucky ? 2 : 1);
+        const [a, b] = cards;
+        this.discard.push(...cards);
+        if (!a) return { rank: '?', suit: '' };
+        if (!b) return a;
+        this.say(`${who.name} вскрывает две карты: ${a.rank}${a.suit} и ${b.rank}${b.suit}`);
+        return (good(a) || !good(b)) ? a : b;
     }
 
     others(p) {
@@ -72,19 +77,19 @@ class Game {
         return Math.max(1, r);
     }
 
-    // Сколько «промахов» дала бочка (и встроенная бочка Журдонне); останавливается, когда набрано need
+    // Сколько «промахов» дала бочка (и встроенная бочка Огюста Бондаря); останавливается, когда набрано need
     tryBarrel(t, need = 1) {
         const tries = (this.has(t, 'BARREL') ? 1 : 0) + (t.char === 'JOURDONNAIS' ? 1 : 0);
         let hits = 0;
         for (let i = 0; i < tries && hits < need; i++) {
-            const f = this.flip(), hit = f.suit === '♥';
+            const f = this.flip(t, c => c.suit === '♥'), hit = f.suit === '♥';
             this.say(`${t.name} проверяет бочку: ${f.rank}${f.suit} — ${hit ? 'выстрел мимо!' : 'не повезло'}`);
             if (hit) hits++;
         }
         return hits;
     }
 
-    // Сьюзи Лафайетт берёт карту, как только рука опустела
+    // Элла Пустая Ладонь берёт карту, как только рука опустела
     suzy() {
         this.alive().forEach(p => {
             if (p.char === 'SUZY' && !p.hand.length) {
@@ -103,18 +108,18 @@ class Game {
 
         const dyn = p.table.find(c => c.key === 'DYNAMITE');
         if (dyn) {
-            const f = this.flip();
+            const f = this.flip(p, c => !isExplosion(c));
             p.table.splice(p.table.indexOf(dyn), 1);
-            this.say(`${p.name} проверяет динамит: ${f.rank}${f.suit}`);
+            this.say(`${p.name} проверяет пороховой заряд: ${f.rank}${f.suit}`);
             if (isExplosion(f)) {
                 this.drop(dyn);
-                this.say('💥 Динамит взорвался! −3 ❤️');
+                this.say('💥 Пороховой заряд взорвался! −3 ❤️');
                 this.damage(p, 3, null);
                 if (this.winner) return;
                 if (!p.alive) return this.nextTurn();
             } else {
                 this.nextAlive(p).table.push(dyn);
-                this.say('Динамит переходит к следующему игроку');
+                this.say('Пороховой заряд переходит к следующему игроку');
             }
         }
 
@@ -122,11 +127,21 @@ class Game {
         if (prison) {
             p.table.splice(p.table.indexOf(prison), 1);
             this.drop(prison);
-            const f = this.flip();
+            const f = this.flip(p, c => c.suit === '♥');
             if (f.suit === '♥') this.say(`${p.name} выходит из тюрьмы (${f.rank}${f.suit})`);
             else { this.say(`${p.name} остаётся в тюрьме (${f.rank}${f.suit}) и пропускает ход`); return this.nextTurn(); }
         }
 
+        if (p.char === 'KIT') {
+            const three = this.draw(3);
+            if (three.length === 3) { this.pending = { type: 'draw', kind: 'KIT', from: p.id, cur: p.id, cards: three }; return; }
+            p.hand.push(...three);
+            return;
+        }
+        if ((p.char === 'PEDRO' && this.discard.length) || (p.char === 'JESSE' && this.others(p).some(o => o.hand.length))) {
+            this.pending = { type: 'draw', kind: p.char, from: p.id, cur: p.id };
+            return;
+        }
         const cards = this.draw(2);
         p.hand.push(...cards);
         if (p.char === 'BLACKJACK' && cards[1]) {
@@ -156,7 +171,7 @@ class Game {
             p.hand.splice(p.hand.indexOf(b), 1);
             this.drop(b);
             p.hp++;
-            this.say(`${p.name} выпивает пиво и остаётся в игре 🍺`);
+            this.say(`${p.name} выпивает эль и остаётся в игре 🍺`);
         }
         if (p.hp <= 0) this.kill(p, src);
         else {
@@ -218,7 +233,7 @@ class Game {
         const c = p.hand.find(x => x.id === cardId);
         if (!c) return fail('Нет такой карты');
 
-        // Каламити Джанет играет «Мимо!» как «Бэнг!»
+        // Тэсс Перевёртыш играет «За укрытие» как «На мушке»
         const k = (c.key === 'MISSED' && p.char === 'CALAMITY') ? 'BANG' : c.key;
         const needTarget = k === 'BANG' ? 'range' : c.target;
         const t = targetId ? this.byId(targetId) : null;
@@ -227,10 +242,10 @@ class Game {
 
         switch (k) {
             case 'MISSED':
-                return fail('«Мимо!» играется только в ответ на выстрел');
+                return fail('«За укрытие» играется только в ответ на выстрел');
 
             case 'BANG': {
-                if (this.bangUsed && !this.has(p, 'VOLCANIC') && p.char !== 'WILLY') return fail('Только один «Бэнг!» за ход');
+                if (this.bangUsed && !this.has(p, 'VOLCANIC') && p.char !== 'WILLY') return fail('Только одна карта «На мушке» за ход');
                 if (this.dist(p, t) > this.range(p)) return fail('Цель вне дальности');
                 take(); this.drop(c); this.bangUsed = true;
                 this.say(`${p.name} стреляет в ${t.name}`);
@@ -241,10 +256,10 @@ class Game {
             }
 
             case 'BEER':
-                if (this.alive().length <= 2) return fail('Пиво не действует, когда осталось двое');
+                if (this.alive().length <= 2) return fail('«Кружка эля» не действует, когда осталось двое');
                 if (p.hp >= p.maxHp) return fail('Здоровье уже полное');
                 take(); this.drop(c); p.hp++;
-                this.say(`${p.name} пьёт пиво 🍺`);
+                this.say(`${p.name} пьёт эль 🍺`);
                 break;
 
             case 'SALOON':
@@ -263,7 +278,7 @@ class Game {
 
             case 'CAT_BALOU':
             case 'PANIC': {
-                if (k === 'PANIC' && this.dist(p, t) > 1) return fail('«Паника!» работает только на расстоянии 1');
+                if (k === 'PANIC' && this.dist(p, t) > 1) return fail('«Ловкая рука» работает только на расстоянии 1');
                 if (pickId === 'hand') { if (!t.hand.length) return fail('У цели нет карт в руке'); }
                 else if (!t.table.some(x => x.id === pickId)) return fail('Выберите карту');
                 take(); this.drop(c);
@@ -298,7 +313,7 @@ class Game {
                 take(); this.drop(c);
                 const order = [p, ...this.others(p)];
                 this.pending = { type: 'store', from: p.id, cards: this.draw(order.length), queue: order.map(x => x.id), cur: p.id };
-                this.say(`${p.name} открывает магазин — все выбирают по карте`);
+                this.say(`${p.name} открывает ярмарку — все выбирают по карте`);
                 break;
             }
 
@@ -321,7 +336,7 @@ class Game {
         return ok;
     }
 
-    // Следующая цель для «Гатлинг» / «Индейцы»
+    // Следующая цель для «Шквал огня» / «Индейцы»
     nextInQueue() {
         const pd = this.pending;
         if (this.winner || !pd) return;
@@ -339,7 +354,7 @@ class Game {
     // Ответ на выстрел / индейцев / дуэль: карта или отказ (cardId = null)
     respond(pid, cardId) {
         const pd = this.pending;
-        if (!pd || pd.type === 'store' || pd.cur !== pid) return fail('Сейчас от вас не требуется ответ');
+        if (!pd || pd.type === 'store' || pd.type === 'draw' || pd.cur !== pid) return fail('Сейчас от вас не требуется ответ');
         const p = this.byId(pid);
         const need = (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
         const allowed = p.char === 'CALAMITY' ? ['MISSED', 'BANG'] : [need];
@@ -373,10 +388,56 @@ class Game {
         const p = this.byId(pid);
         const card = pd.cards.splice(i, 1)[0];
         p.hand.push(card);
-        this.say(`${p.name} берёт из магазина: ${card.name}`);
+        this.say(`${p.name} берёт с ярмарки: ${card.name}`);
         pd.queue.shift();
         if (!pd.queue.length || !pd.cards.length) { this.discard.push(...pd.cards); this.pending = null; }
         else pd.cur = pd.queue[0];
+        return ok;
+    }
+
+    // Выбор способа добора в начале хода: Айра Счётчик, Томас Старьёвщик, Нелл Щипок
+    drawChoice(pid, d = {}) {
+        const pd = this.pending;
+        if (!pd || pd.type !== 'draw' || pd.cur !== pid) return fail('Сейчас не нужно выбирать добор');
+        const p = this.byId(pid);
+        if (pd.kind === 'KIT') {
+            const i = pd.cards.findIndex(c => c.id === d.cardId);
+            if (i < 0) return fail('Выберите карту, которую вернёте в колоду');
+            this.deck.push(pd.cards.splice(i, 1)[0]);
+            p.hand.push(...pd.cards);
+            this.say(`${p.name} берёт 2 карты, третью возвращает на верх колоды`);
+        } else if (pd.kind === 'PEDRO' && d.mode === 'discard' && this.discard.length) {
+            const top = this.discard.pop();
+            p.hand.push(top, ...this.draw(1));
+            this.say(`${p.name} берёт карту из сброса: ${top.name}`);
+        } else if (pd.kind === 'JESSE' && d.targetId) {
+            const t = this.byId(d.targetId);
+            if (!t || !t.alive || t === p || !t.hand.length) return fail('У этого игрока нельзя взять карту');
+            p.hand.push(t.hand.splice(Math.floor(Math.random() * t.hand.length), 1)[0], ...this.draw(1));
+            this.say(`${p.name} берёт карту из руки ${t.name}`);
+        } else p.hand.push(...this.draw(2));
+        this.pending = null;
+        this.suzy();
+        return ok;
+    }
+
+    // Док Шов: две карты на сброс — одна жизнь
+    ability(pid, ids) {
+        const p = this.byId(pid), pd = this.pending;
+        if (this.winner) return fail('Игра окончена');
+        if (!p || !p.alive || p.char !== 'SID') return fail('У вашего персонажа нет такой способности');
+        const myTurn = this.cur === p && this.phase === 'play' && !pd;
+        const responding = pd && pd.cur === pid && pd.type !== 'store' && pd.type !== 'draw';
+        if (!myTurn && !responding) return fail('Сейчас нельзя использовать способность');
+        if (p.hp >= p.maxHp) return fail('Здоровье уже полное');
+        const uniq = [...new Set(Array.isArray(ids) ? ids : [])];
+        if (uniq.length !== 2) return fail('Выберите две карты');
+        const cards = uniq.map(id => p.hand.find(c => c.id === id));
+        if (cards.some(c => !c)) return fail('Нет такой карты');
+        cards.forEach(c => { p.hand.splice(p.hand.indexOf(c), 1); this.drop(c); });
+        p.hp++;
+        this.say(`${p.name} сбрасывает 2 карты и лечится ❤️`);
+        this.suzy();
         return ok;
     }
 
@@ -395,6 +456,7 @@ class Game {
         const i = p.hand.findIndex(c => c.id === cardId);
         if (i < 0) return fail('Нет такой карты');
         this.drop(p.hand.splice(i, 1)[0]);
+        this.suzy();
         if (p.hand.length <= p.hp) this.nextTurn();
         return ok;
     }
@@ -403,15 +465,15 @@ class Game {
     viewFor(pid) {
         const me = this.byId(pid);
         const pd = this.pending;
-        const need = !pd || pd.type === 'store' ? null : (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
+        const need = !pd || pd.type === 'store' || pd.type === 'draw' ? null : (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
 
-        // Каламити Джанет: клиент видит «Бэнг!» и «Мимо!» так, как их сейчас можно сыграть
+        // Тэсс Перевёртыш: клиент видит «На мушке» и «За укрытие» так, как их сейчас можно сыграть
         let hand = me.hand;
         if (me.char === 'CALAMITY') {
             hand = hand.map(c => {
                 if (c.key !== 'MISSED' && c.key !== 'BANG') return c;
-                if (pd && pd.cur === pid && need) return { ...c, key: need };
-                if (!pd && c.key === 'MISSED') return { ...c, key: 'BANG', target: 'range' };
+                if (pd && pd.cur === pid && need) return { ...c, printedKey: c.key, key: need };
+                if (!pd && c.key === 'MISSED') return { ...c, printedKey: c.key, key: 'BANG', target: 'range' };
                 return c;
             });
         }
@@ -420,7 +482,7 @@ class Game {
             me: { id: me.id, hand },
             players: this.players.map(p => ({
                 id: p.id, name: p.name, hp: p.hp, maxHp: p.maxHp, alive: p.alive,
-                char: { name: CHAR[p.char].name, desc: CHAR[p.char].desc },
+                char: { key: p.char, name: CHAR[p.char].name, desc: CHAR[p.char].desc },
                 handCount: p.hand.length, table: p.table,
                 // Роли скрыты, кроме шерифа, своей, мёртвых и конца игры
                 role: (p.role === 'Шериф' || p.id === pid || !p.alive || this.winner) ? p.role : null,
@@ -431,11 +493,12 @@ class Game {
             phase: this.phase,
             bangUsed: this.bangUsed,
             deckCount: this.deck.length,
+            discardTop: this.discard.length ? { icon: this.discard[this.discard.length - 1].icon, name: this.discard[this.discard.length - 1].name } : null,
             winner: this.winner,
             log: this.logLines,
             pending: pd && {
-                type: pd.type, from: pd.from, cur: pd.cur, target: pd.target || null, need, needs: pd.needs || 1,
-                cards: pd.type === 'store' ? pd.cards : undefined
+                type: pd.type, kind: pd.kind || null, from: pd.from, cur: pd.cur, target: pd.target || null, need, needs: pd.needs || 1,
+                cards: (pd.type === 'store' || (pd.type === 'draw' && pd.cur === pid)) ? pd.cards : undefined
             }
         };
     }
