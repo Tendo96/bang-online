@@ -16,8 +16,8 @@ function playBot(game, id) {
 
     const self = view.players.find(p => p.id === id);
     const opponents = view.players.filter(p => p.alive && p.id !== id);
-    const targets = opponents.filter(p => p.role !== 'Шериф' || self.role === 'Бандит' || opponents.length === 1);
-    targets.sort((a, b) => Number(b.role === 'Шериф') - Number(a.role === 'Шериф') || a.hp - b.hp);
+    const targets = opponents.filter(p => p.role !== 'Маршал' || self.role === 'Головорез' || opponents.length === 1);
+    targets.sort((a, b) => Number(b.role === 'Маршал') - Number(a.role === 'Маршал') || a.hp - b.hp);
     for (const card of hand) {
         if (card.key === 'BEER' && self.hp < self.maxHp && opponents.length > 1) return game.play(id, card.id);
         if (card.action === 'weapon' && (card.range > view.range || !self.table.some(c => c.action === 'weapon'))) return game.play(id, card.id);

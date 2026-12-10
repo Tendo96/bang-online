@@ -49,6 +49,7 @@ test('only the current socket can act for a session', t => {
     current.receive('createRoom');
     const room = current.messages.get('room');
     assert.equal(room.code, '0042');
+    assert.equal(room.min, 4);
     assert.equal(room.members[0].name, 'Host');
 
     other.receive('joinRoom', '42');
@@ -57,6 +58,14 @@ test('only the current socket can act for a session', t => {
     assert.equal(other.messages.get('room').code, '0042');
     old.receive('disconnect');
     assert.equal(current.messages.get('room').members[0].online, true);
+    current.receive('requestStartGame');
+    assert.equal(current.messages.get('room').inGame, false);
+    current.receive('changeBots', 1);
+    current.receive('requestStartGame');
+    assert.equal(current.messages.get('room').members.length, 3);
+    assert.equal(current.messages.get('room').inGame, false);
+
+    current.receive('changeBots', 1);
     old.receive('requestStartGame');
     assert.equal(current.messages.get('room').inGame, false);
     current.receive('requestStartGame');
@@ -76,8 +85,9 @@ test('only the current socket can act for a session', t => {
     assert.deepEqual(other.messages.get('room'), current.messages.get('room'));
     assert.equal(other.messages.get('room').inGame, false);
     assert.equal(other.messages.get('room').code, room.code);
-    assert.equal(other.messages.get('room').members.length, 2);
+    assert.equal(other.messages.get('room').members.length, 4);
     current.receive('requestStartGame');
     current.receive('finishGame', gameId);
     assert.equal(current.messages.get('room').inGame, true);
+    current.receive('finishGame', current.messages.get('room').gameId);
 });

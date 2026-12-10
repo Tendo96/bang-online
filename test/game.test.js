@@ -56,3 +56,31 @@ test('Lucky can reveal a second card from the reshuffled discard pile', () => {
     assert.equal(revealed, second);
     assert.deepEqual(game.discard, [first, second]);
 });
+
+test('every playable card emits a public flight without exposing drawn faces', () => {
+    const { cardTypes } = require('../server/gameLogic');
+    for (const [key, type] of Object.entries(cardTypes)) {
+        const game = new Game(['a', 'b', 'c', 'd'].map(id => ({ id, name: id })));
+        const actor = game.cur;
+        const target = game.nextAlive(actor);
+        game.players.forEach(p => { p.char = 'SID'; });
+        game.pending = null;
+        actor.hp--;
+        const card = { ...type, key, id: 'moving-card' };
+        actor.hand = [card];
+        if (key === 'MISSED') game.pending = { type: 'bang', from: target.id, cur: actor.id, needs: 1 };
+
+        const result = key === 'MISSED'
+            ? game.respond(actor.id, card.id)
+            : game.play(actor.id, card.id, type.target ? target.id : undefined, 'hand');
+
+        assert.equal(result.ok, true, key);
+        const [flight, ...effects] = game.cardFlights;
+        assert.equal(flight.card.id, card.id, key);
+        assert.equal(flight.zone, type.type === 'blue' ? 'table' : 'discard', key);
+        if (type.target || key === 'MISSED') assert.equal(flight.to, target.id, key);
+        for (const effect of effects.filter(effect => effect.from === 'deck' || key === 'PANIC')) {
+            assert.equal(effect.card, undefined, key);
+        }
+    }
+});

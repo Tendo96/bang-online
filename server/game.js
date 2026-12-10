@@ -10,6 +10,7 @@ class Game {
         this.deck = createDeck();
         this.discard = [];
         this.logLines = [];
+        this.cardFlights = [];
         this.pending = null;   // ожидание ответа: bang | gatling | indians | duel | store
         this.phase = 'play';   // play | discard | over
         this.winner = null;
@@ -18,12 +19,13 @@ class Game {
         const roles = shuffle([...rolesPool[list.length]]);
         const chars = shuffle([...CHARACTERS]);
         this.players = list.map((p, i) => {
-            const maxHp = chars[i].hp + (roles[i] === 'Шериф' ? 1 : 0);
+            const maxHp = chars[i].hp + (roles[i] === 'Маршал' ? 1 : 0);
             return { id: p.id, name: p.name, role: roles[i], char: chars[i].key, hp: maxHp, maxHp, hand: [], table: [], alive: true };
         });
         this.players.forEach(p => p.hand.push(...this.draw(p.hp)));
-        this.turn = this.players.findIndex(p => p.role === 'Шериф');
+        this.turn = this.players.findIndex(p => p.role === 'Маршал');
         this.startTurn();
+        this.cardFlights.length = 0;
     }
 
     // ---------- вспомогательные ----------
@@ -33,6 +35,14 @@ class Game {
     say(t) { this.logLines.push(t); if (this.logLines.length > 40) this.logLines.shift(); }
     has(p, key) { return p.table.some(c => c.key === key); }
     drop(c) { this.discard.push(c); }
+
+    drawToHand(player, count) {
+        const cards = this.draw(count);
+        player.hand.push(...cards);
+        // Добор виден всем, но лица карт остаются в приватном состоянии руки.
+        for (let i = 0; i < cards.length; i++) this.cardFlights.push({ from: 'deck', to: player.id, zone: 'hand' });
+        return cards;
+    }
 
     draw(n) {
         const out = [];
@@ -93,7 +103,7 @@ class Game {
     suzy() {
         this.alive().forEach(p => {
             if (p.char === 'SUZY' && !p.hand.length) {
-                p.hand.push(...this.draw(1));
+                this.drawToHand(p, 1);
                 this.say(`${p.name} берёт карту — рука опустела`);
             }
         });
@@ -142,11 +152,10 @@ class Game {
             this.pending = { type: 'draw', kind: p.char, from: p.id, cur: p.id };
             return;
         }
-        const cards = this.draw(2);
-        p.hand.push(...cards);
+        const cards = this.drawToHand(p, 2);
         if (p.char === 'BLACKJACK' && cards[1]) {
             this.say(`${p.name} показывает вторую карту: ${cards[1].rank}${cards[1].suit}`);
-            if (cards[1].suit === '♥' || cards[1].suit === '♦') p.hand.push(...this.draw(1));
+            if (cards[1].suit === '♥' || cards[1].suit === '♦') this.drawToHand(p, 1);
         }
     }
 
@@ -176,7 +185,7 @@ class Game {
         if (p.hp <= 0) this.kill(p, src);
         else {
             if (p.char === 'BART') {
-                p.hand.push(...this.draw(n));
+                this.drawToHand(p, n);
                 this.say(`${p.name} берёт ${n} карт за полученный урон`);
             }
             if (p.char === 'GRINGO' && src && src !== p) {
@@ -200,13 +209,13 @@ class Game {
         } else this.discard.push(...p.hand, ...p.table);
         p.hand = []; p.table = [];
         if (src && src !== p && src.alive) {
-            if (p.role === 'Бандит') {
-                src.hand.push(...this.draw(3));
-                this.say(`${src.name} берёт 3 карты за бандита`);
-            } else if (p.role === 'Помощник' && src.role === 'Шериф') {
+            if (p.role === 'Головорез') {
+                this.drawToHand(src, 3);
+                this.say(`${src.name} берёт 3 карты за головореза`);
+            } else if (p.role === 'Конвойный' && src.role === 'Маршал') {
                 this.discard.push(...src.hand, ...src.table);
                 src.hand = []; src.table = [];
-                this.say('Шериф убил помощника и сбрасывает все карты');
+                this.say('Маршал убил конвойного и сбрасывает все карты');
             }
         }
         this.checkWin();
@@ -214,9 +223,9 @@ class Game {
 
     checkWin() {
         const al = this.alive();
-        const sheriff = this.players.find(p => p.role === 'Шериф');
-        if (!sheriff.alive) this.winner = (al.length === 1 && al[0].role === 'Ренегат') ? 'Ренегат' : 'Бандиты';
-        else if (!al.some(p => p.role === 'Бандит' || p.role === 'Ренегат')) this.winner = 'Шериф и Помощники';
+        const sheriff = this.players.find(p => p.role === 'Маршал');
+        if (!sheriff.alive) this.winner = (al.length === 1 && al[0].role === 'Отступник') ? 'Отступник' : 'Головорезы';
+        else if (!al.some(p => p.role === 'Головорез' || p.role === 'Отступник')) this.winner = 'Маршал и Конвойные';
         if (this.winner) {
             this.pending = null;
             this.phase = 'over';
@@ -238,7 +247,13 @@ class Game {
         const needTarget = k === 'BANG' ? 'range' : c.target;
         const t = targetId ? this.byId(targetId) : null;
         if (needTarget && (!t || !t.alive || t === p)) return fail('Выберите цель');
-        const take = () => { p.hand.splice(p.hand.indexOf(c), 1); };
+        const take = () => {
+            p.hand.splice(p.hand.indexOf(c), 1);
+            this.cardFlights.push({
+                from: pid, to: needTarget ? t.id : null, card: c,
+                zone: c.type === 'blue' ? 'table' : 'discard',
+            });
+        };
 
         switch (k) {
             case 'MISSED':
@@ -248,7 +263,7 @@ class Game {
                 if (this.bangUsed && !this.has(p, 'VOLCANIC') && p.char !== 'WILLY') return fail('Только одна карта «На мушке» за ход');
                 if (this.dist(p, t) > this.range(p)) return fail('Цель вне дальности');
                 take(); this.drop(c); this.bangUsed = true;
-                this.say(`${p.name} стреляет в ${t.name}`);
+                this.say(`${p.name} играет «${c.name}» против ${t.name}`);
                 const need = p.char === 'SLAB' ? 2 : 1;
                 const left = need - this.tryBarrel(t, need);
                 if (left > 0) this.pending = { type: 'bang', from: p.id, cur: t.id, needs: left };
@@ -259,20 +274,20 @@ class Game {
                 if (this.alive().length <= 2) return fail('«Кружка эля» не действует, когда осталось двое');
                 if (p.hp >= p.maxHp) return fail('Здоровье уже полное');
                 take(); this.drop(c); p.hp++;
-                this.say(`${p.name} пьёт эль 🍺`);
+                this.say(`${p.name} играет «${c.name}» и восстанавливает здоровье 🍺`);
                 break;
 
             case 'SALOON':
                 take(); this.drop(c);
                 this.alive().forEach(a => { a.hp = Math.min(a.maxHp, a.hp + 1); });
-                this.say(`${p.name} угощает всех в салуне — все лечатся`);
+                this.say(`${p.name} играет «${c.name}» — все лечатся`);
                 break;
 
             case 'STAGECOACH':
             case 'WELLS_FARGO': {
                 const n = k === 'STAGECOACH' ? 2 : 3;
-                take(); this.drop(c); p.hand.push(...this.draw(n));
-                this.say(`${p.name} берёт ${n} карты (${c.name})`);
+                take(); this.drop(c); this.drawToHand(p, n);
+                this.say(`${p.name} играет «${c.name}» и берёт ${n} карты`);
                 break;
             }
 
@@ -287,24 +302,26 @@ class Game {
                 const card = src.splice(idx, 1)[0];
                 if (k === 'PANIC') {
                     p.hand.push(card);
-                    this.say(`${p.name} забирает карту у ${t.name}`);
+                    this.cardFlights.push({ from: t.id, to: pid, card: pickId === 'hand' ? undefined : card, zone: 'hand' });
+                    this.say(`${p.name} играет «${c.name}» и забирает карту у ${t.name}`);
                 } else {
                     this.drop(card);
-                    this.say(`${p.name} заставляет ${t.name} сбросить: ${card.name}`);
+                    this.cardFlights.push({ from: t.id, card, zone: 'discard' });
+                    this.say(`${p.name} играет «${c.name}», ${t.name} сбрасывает «${card.name}»`);
                 }
                 break;
             }
 
             case 'DUEL':
                 take(); this.drop(c);
-                this.say(`${p.name} вызывает ${t.name} на дуэль!`);
+                this.say(`${p.name} играет «${c.name}» против ${t.name}`);
                 this.pending = { type: 'duel', from: p.id, target: t.id, cur: t.id };
                 break;
 
             case 'INDIANS':
             case 'GATLING':
                 take(); this.drop(c);
-                this.say(`${p.name}: ${c.name}`);
+                this.say(`${p.name} играет «${c.name}»`);
                 this.pending = { type: k === 'INDIANS' ? 'indians' : 'gatling', from: p.id, cur: null, queue: this.others(p).map(x => x.id) };
                 this.nextInQueue();
                 break;
@@ -313,15 +330,15 @@ class Game {
                 take(); this.drop(c);
                 const order = [p, ...this.others(p)];
                 this.pending = { type: 'store', from: p.id, cards: this.draw(order.length), queue: order.map(x => x.id), cur: p.id };
-                this.say(`${p.name} открывает ярмарку — все выбирают по карте`);
+                this.say(`${p.name} играет «${c.name}» — все выбирают по карте`);
                 break;
             }
 
             case 'PRISON':
-                if (t.role === 'Шериф') return fail('Шерифа нельзя посадить в тюрьму');
+                if (t.role === 'Маршал') return fail('Маршала нельзя посадить в тюрьму');
                 if (this.has(t, 'PRISON')) return fail('Игрок уже в тюрьме');
                 take(); t.table.push(c);
-                this.say(`${p.name} сажает ${t.name} в тюрьму 🔒`);
+                this.say(`${p.name} играет «${c.name}» против ${t.name} 🔒`);
                 break;
 
             default: // оружие, Мустанг, Прицел, Бочка, Динамит
@@ -330,7 +347,7 @@ class Game {
                     if (old) { p.table.splice(p.table.indexOf(old), 1); this.drop(old); }
                 } else if (this.has(p, c.key)) return fail('Такая карта уже лежит перед вами');
                 take(); p.table.push(c);
-                this.say(`${p.name} выкладывает: ${c.name}`);
+                this.say(`${p.name} выкладывает «${c.name}»`);
         }
         this.suzy();
         return ok;
@@ -364,7 +381,9 @@ class Game {
             if (!c || !allowed.includes(c.key)) return fail('Эта карта не подходит');
             p.hand.splice(p.hand.indexOf(c), 1);
             this.drop(c);
-            this.say(`${p.name} отвечает: ${c.name}`);
+            const opponent = pd.from === pid ? pd.target : pd.from;
+            this.cardFlights.push({ from: pid, to: opponent, card: c, zone: 'discard' });
+            this.say(`${p.name} отвечает картой «${c.name}»`);
             if (pd.type === 'duel') pd.cur = pd.cur === pd.from ? pd.target : pd.from;
             else if (pd.type === 'bang') { pd.needs = (pd.needs || 1) - 1; if (pd.needs <= 0) this.pending = null; }
             else this.nextInQueue();
@@ -388,7 +407,8 @@ class Game {
         const p = this.byId(pid);
         const card = pd.cards.splice(i, 1)[0];
         p.hand.push(card);
-        this.say(`${p.name} берёт с ярмарки: ${card.name}`);
+        this.cardFlights.push({ from: 'store', to: pid, card, zone: 'hand' });
+        this.say(`${p.name} берёт с ярмарки «${card.name}»`);
         pd.queue.shift();
         if (!pd.queue.length || !pd.cards.length) { this.discard.push(...pd.cards); this.pending = null; }
         else pd.cur = pd.queue[0];
@@ -408,14 +428,18 @@ class Game {
             this.say(`${p.name} берёт 2 карты, третью возвращает на верх колоды`);
         } else if (pd.kind === 'PEDRO' && d.mode === 'discard' && this.discard.length) {
             const top = this.discard.pop();
-            p.hand.push(top, ...this.draw(1));
-            this.say(`${p.name} берёт карту из сброса: ${top.name}`);
+            p.hand.push(top);
+            this.cardFlights.push({ from: 'discard', to: pid, card: top, zone: 'hand' });
+            this.drawToHand(p, 1);
+            this.say(`${p.name} берёт из сброса «${top.name}»`);
         } else if (pd.kind === 'JESSE' && d.targetId) {
             const t = this.byId(d.targetId);
             if (!t || !t.alive || t === p || !t.hand.length) return fail('У этого игрока нельзя взять карту');
-            p.hand.push(t.hand.splice(Math.floor(Math.random() * t.hand.length), 1)[0], ...this.draw(1));
+            p.hand.push(t.hand.splice(Math.floor(Math.random() * t.hand.length), 1)[0]);
+            this.cardFlights.push({ from: t.id, to: pid, zone: 'hand' });
+            this.drawToHand(p, 1);
             this.say(`${p.name} берёт карту из руки ${t.name}`);
-        } else p.hand.push(...this.draw(2));
+        } else this.drawToHand(p, 2);
         this.pending = null;
         this.suzy();
         return ok;
@@ -434,7 +458,11 @@ class Game {
         if (uniq.length !== 2) return fail('Выберите две карты');
         const cards = uniq.map(id => p.hand.find(c => c.id === id));
         if (cards.some(c => !c)) return fail('Нет такой карты');
-        cards.forEach(c => { p.hand.splice(p.hand.indexOf(c), 1); this.drop(c); });
+        for (const card of cards) {
+            p.hand.splice(p.hand.indexOf(card), 1);
+            this.drop(card);
+            this.cardFlights.push({ from: pid, card, zone: 'discard' });
+        }
         p.hp++;
         this.say(`${p.name} сбрасывает 2 карты и лечится ❤️`);
         this.suzy();
@@ -455,7 +483,9 @@ class Game {
         if (p.id !== pid || this.phase !== 'discard') return fail('Сейчас не нужно сбрасывать карты');
         const i = p.hand.findIndex(c => c.id === cardId);
         if (i < 0) return fail('Нет такой карты');
-        this.drop(p.hand.splice(i, 1)[0]);
+        const [card] = p.hand.splice(i, 1);
+        this.drop(card);
+        this.cardFlights.push({ from: pid, card, zone: 'discard' });
         this.suzy();
         if (p.hand.length <= p.hp) this.nextTurn();
         return ok;
@@ -484,8 +514,8 @@ class Game {
                 id: p.id, name: p.name, hp: p.hp, maxHp: p.maxHp, alive: p.alive,
                 char: { key: p.char, name: CHAR[p.char].name, desc: CHAR[p.char].desc },
                 handCount: p.hand.length, table: p.table,
-                // Роли скрыты, кроме шерифа, своей, мёртвых и конца игры
-                role: (p.role === 'Шериф' || p.id === pid || !p.alive || this.winner) ? p.role : null,
+                // Роли скрыты, кроме маршала, своей, мёртвых и конца игры
+                role: (p.role === 'Маршал' || p.id === pid || !p.alive || this.winner) ? p.role : null,
                 dist: (me.alive && p.alive && p !== me) ? this.dist(me, p) : null
             })),
             range: this.range(me),
@@ -493,7 +523,7 @@ class Game {
             phase: this.phase,
             bangUsed: this.bangUsed,
             deckCount: this.deck.length,
-            discardTop: this.discard.length ? { icon: this.discard[this.discard.length - 1].icon, name: this.discard[this.discard.length - 1].name } : null,
+            discardTop: this.discard.length ? { key: this.discard[this.discard.length - 1].key, icon: this.discard[this.discard.length - 1].icon, name: this.discard[this.discard.length - 1].name } : null,
             winner: this.winner,
             log: this.logLines,
             pending: pd && {

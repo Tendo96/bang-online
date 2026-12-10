@@ -72,6 +72,9 @@ socket.on('room', d => {
     if (hostedGame !== nextHostedGame) $('finish-dialog').close();
     hostedGame = nextHostedGame;
     if (!d.inGame) {
+        document.querySelectorAll('.card-flight').forEach(card => card.remove());
+        toggleEventLog(false);
+        $('role-dialog').close();
         $('card-details').close();
         $('modal').hidden = true;
         sidPick = null;
@@ -88,8 +91,61 @@ socket.on('room', d => {
     $('remove-bot').hidden = !d.members.some(m => m.bot);
     $('start-btn').hidden = !(host && ready >= d.min);
     $('lobby-hint').textContent = ready < d.min
-        ? `Ждём игроков: нужно минимум ${d.min}`
+        ? `Для начала партии нужно минимум ${d.min} участника. Сейчас готово: ${ready} из ${d.min}.`
         : host ? 'Можно начинать' : 'Ждём, пока хозяин салуна начнёт игру';
+});
+
+socket.on('cardFlights', flights => {
+    if (!inGame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const seat = id => document.querySelector(`.seat[data-id="${CSS.escape(id)}"]`);
+    const deck = document.querySelector('.deck-back');
+    const discard = document.querySelector('.discard-face');
+    const boardLimit = $('play-dock').getBoundingClientRect().top - 46;
+    const position = (element, scale = 1) => {
+        const rect = element.getBoundingClientRect();
+        const hand = element === $('hand') || element.closest('#hand');
+        const maxY = hand ? innerHeight - 40 : Math.min(innerHeight - 46, boardLimit);
+        const x = Math.max(32, Math.min(innerWidth - 32, rect.left + rect.width / 2));
+        const y = Math.max(46, Math.min(maxY, rect.top + rect.height / 2));
+        return `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${scale})`;
+    };
+
+    let nextStart = 0;
+    for (const { from, to, card, zone } of flights) {
+        const source = from === 'deck' ? deck
+            : from === 'discard' ? discard
+            : from === 'store' ? $('store').querySelector(`[data-card-id="${CSS.escape(card.id)}"]`) || deck
+            : from === myId ? $('hand').querySelector(`[data-card-id="${CSS.escape(card.id)}"]`) || seat(from)
+            : seat(from);
+        const recipient = to ? seat(to) : null;
+        const destination = zone === 'discard' ? discard
+            : zone === 'hand' && to === myId ? $('hand')
+            : recipient || seat(from);
+        if (!source || !destination) continue;
+
+        const flight = document.createElement('div');
+        flight.className = 'card small card-flight ' + (card?.type || 'card-flight-back');
+        flight.setAttribute('aria-hidden', 'true');
+        if (card) flight.innerHTML = cardHTML(card);
+        document.body.append(flight);
+
+        const origin = position(source, .8);
+        const frames = [{ transform: origin, opacity: 0 }, { transform: origin, opacity: 1, offset: .06 }];
+        const visitsTarget = zone === 'discard' && recipient;
+        if (visitsTarget) {
+            const transform = position(recipient);
+            frames.push({ transform, offset: .46 }, { transform, offset: .64 });
+        }
+        frames.push({ transform: position(destination, .72), opacity: .35 });
+        const duration = visitsTarget ? 750 : 480;
+        const animation = flight.animate(frames, {
+            duration, delay: nextStart, fill: 'backwards', easing: 'ease-in-out',
+        });
+        // Сыгранная карта уходит первой, затем виден вызванный ею добор.
+        nextStart += card ? duration : 100;
+        animation.finished.then(() => flight.remove(), () => flight.remove());
+    }
 });
 
 // ---------- игра ----------
@@ -103,7 +159,7 @@ socket.on('state', s => {
 function validTarget(card, player) {
     if (!card || !player?.alive || player.id === myId) return false;
     if (card.key === 'BANG') return player.dist <= S.range;
-    if (card.key === 'PRISON') return player.role !== 'Шериф' && !player.table.some(c => c.key === 'PRISON');
+    if (card.key === 'PRISON') return player.role !== 'Маршал' && !player.table.some(c => c.key === 'PRISON');
     if (card.key === 'PANIC' && player.dist > 1) return false;
     if (card.key === 'PANIC' || card.key === 'CAT_BALOU') return player.handCount > 0 || player.table.length > 0;
     return true;
@@ -182,7 +238,8 @@ function promptText() {
     if (s.turn !== myId) return `Ходит ${nameOf(s.turn)}`;
     if (s.phase === 'discard') return 'Сбросьте лишние карты: в руке не больше, чем здоровья';
     if (pickFor) return `Что взять у ${pickFor.target.name}?`;
-    if (sel?.key === 'BANG') return `Выберите цель для выстрела. Дальность оружия: ${s.range}`;
+    if (sel?.key === 'BANG') return `Выберите цель для «На мушке» · дальность ${s.range}`;
+    if (sel?.key === 'PANIC') return 'Выберите цель для «Ловкой руки» · дальность 1';
     if (sel) return `Выберите цель для «${sel.name}»`;
     return 'Ваш ход — играйте карты';
 }
@@ -203,7 +260,7 @@ const CARD_INFO = {
     MUSTANG: 'Другие видят вас на расстоянии +1.',
     SCOPE: 'Вы видите всех на расстоянии −1.',
     BARREL: 'При выстреле вскройте карту: ♥ — выстрел мимо.',
-    PRISON: 'На любого, кроме шерифа: в начале хода вскрывается карта, не ♥ — ход пропущен.',
+    PRISON: 'На любого, кроме маршала: в начале хода вскрывается карта, не ♥ — ход пропущен.',
     DYNAMITE: 'В начале хода вскройте карту: ♠ 2–9 — взрыв (−3 ❤️), иначе заряд идёт дальше.',
     VOLCANIC: 'Оружие, дальность 1. Любое число «На мушке» за ход.',
     SCHOFIELD: 'Оружие, дальность 2.',
@@ -215,7 +272,7 @@ const CHAR_ICON = {
     BART: '🤠', BLACKJACK: '🎰', CALAMITY: '👩‍🌾', GRINGO: '🌵', JOURDONNAIS: '🛡️', PAUL: '🏇', ROSE: '🔭', SLAB: '🔪',
     SUZY: '👩‍🦰', SAM: '🦅', WILLY: '👦', KIT: '🧭', LUCKY: '🍀', PEDRO: '🧔', JESSE: '🤝', SID: '🩹'
 };
-const ROLE_CLS = { 'Шериф': 'sheriff', 'Бандит': 'outlaw', 'Ренегат': 'renegade', 'Помощник': 'deputy' };
+const ROLE_CLS = { 'Маршал': 'sheriff', 'Головорез': 'outlaw', 'Отступник': 'renegade', 'Конвойный': 'deputy' };
 
 const CARD_ACTION_LABEL = {
     ability: 'Выбрать для способности', respond: 'Ответить', discard: 'Сбросить',
@@ -249,12 +306,51 @@ function portrait(key) {
     return file ? `<img class="portrait" src="portraits/${file}.jpg" alt="">` : "";
 }
 
+const roleGoals = {
+    'Маршал': 'Останьтесь в живых и устраните всех Головорезов и Отступника. Конвойные играют на вашей стороне.',
+    'Конвойный': 'Защищайте Маршала. Вы победите вместе с ним, если он выживет, а все Головорезы и Отступник будут устранены. Ваша команда может победить даже после вашего выбытия.',
+    'Головорез': 'Добейтесь гибели Маршала. Ваша банда победит, даже если вы уже выбыли. Исключение: если после гибели Маршала останется только Отступник, победит он.',
+    'Отступник': 'Останьтесь единственным выжившим. Сначала устраните остальных соперников, а Маршала оставьте напоследок.',
+};
+
+function roleButton(role, extraClass = '') {
+    return `<button type="button" class="role role-help ${ROLE_CLS[role]} ${extraClass}" data-role="${esc(role)}" aria-haspopup="dialog" aria-label="Цель роли: ${esc(role)}">${esc(role)}</button>`;
+}
+
+function showRole(event) {
+    const button = event.target.closest('.role-help');
+    if (!button) return false;
+    const role = button.dataset.role;
+    $('role-title').textContent = role;
+    $('role-goal').textContent = roleGoals[role];
+    $('role-dialog').showModal();
+    return true;
+}
+
+$('char-info').onclick = showRole;
+
+function toggleEventLog(open) {
+    $('log-wrap').classList.toggle('is-open', open);
+    $('open-log').setAttribute('aria-expanded', String(open));
+}
+$('open-log').onclick = () => {
+    toggleEventLog(true);
+    $('close-log').focus();
+};
+$('close-log').onclick = () => {
+    toggleEventLog(false);
+    $('open-log').focus();
+};
+$('log-wrap').addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('log-wrap').classList.contains('is-open')) $('close-log').click();
+});
+
 const charCard = (p, big) => `<div class="ccard ${big ? 'big' : ''}">
     <div class="cc-hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
     <div class="cc-art">${portrait(p.char.key) || CHAR_ICON[p.char.key] || '🤠'}</div>
     <div class="cc-name">${esc(p.char.name)}</div>
     <div class="cc-desc">${esc(p.char.desc)}</div>
-    ${p.role ? `<div class="cc-role role ${ROLE_CLS[p.role] || ''}">${esc(p.role)}</div>` : ''}
+    ${p.role ? roleButton(p.role, "cc-role") : ''}
 </div>`;
 
 function openChar(p) {
@@ -262,31 +358,68 @@ function openChar(p) {
     m.innerHTML = charCard(p, true) + p.table.map(c => `<div class="card small ${c.type}">${cardHTML(c)}</div>`).join('');
     m.hidden = false;
 }
-$('modal').onclick = () => { $('modal').hidden = true; };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('modal').hidden = true; });
+$('modal').onclick = event => { if (!showRole(event)) $('modal').hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('role-dialog').open) $('modal').hidden = true; });
+
+// Рассадка по часовой стрелке, начиная с игрока внизу.
+const TABLE_SEATS = {
+    2: ['south', 'north'],
+    3: ['south', 'west', 'east'],
+    4: ['south', 'west', 'north', 'east'],
+    5: ['south', 'west', 'northwest', 'northeast', 'east'],
+    6: ['south', 'west', 'northwest', 'north', 'northeast', 'east'],
+    7: ['south', 'southwest', 'west', 'northwest', 'northeast', 'east', 'southeast'],
+};
+
+function renderLog(lines, players) {
+    const names = [...new Set(players.map(player => player.name))]
+        .sort((a, b) => b.length - a.length);
+    const turnPrefix = '— Ход игрока ';
+    $('log').innerHTML = lines.slice().reverse().map(line => {
+        const turn = line.startsWith(turnPrefix);
+        const prefix = turn ? turnPrefix : line.startsWith('💀 ') ? '💀 ' : '';
+        const body = line.slice(prefix.length);
+        const name = names.find(player => body.startsWith(player + ' ') || body.startsWith(player + ':'));
+        const rest = name ? body.slice(name.length) : body;
+        const highlighted = rest.split(/(«[^»]+»)/).map((part, index) =>
+            index % 2 === 1 ? `<span class="log-card">${esc(part)}</span>` : esc(part)
+        ).join('');
+        const player = name ? `<strong class="log-player">${esc(name)}</strong>` : '';
+        return `<div class="log-entry${turn ? ' log-turn' : ''}">${esc(prefix)}${player}${highlighted}</div>`;
+    }).join('');
+}
 
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
 
-    const roleCls = { 'Шериф': 'sheriff', 'Бандит': 'outlaw', 'Ренегат': 'renegade', 'Помощник': 'deputy' };
-    const seats = s.players.map(p => {
+    const selfIndex = s.players.findIndex(p => p.id === myId);
+    const order = [...s.players.slice(selfIndex), ...s.players.slice(0, selfIndex)];
+    const positions = TABLE_SEATS[order.length];
+    const seats = order.map((p, index) => {
         const target = !pickFor && validTarget(sel, p);
         const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
-        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
+        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
+            <div class="seat-profile">
             <div class="nm">${esc(p.name)}${p.id === myId ? ' (вы)' : ''}</div>
-            <div class="role ${roleCls[p.role] || ''}">${p.role ? esc(p.role) : '❓ скрыто'}</div>
+            ${p.role ? roleButton(p.role) : '<div class="role">❓ скрыто</div>'}
             <button type="button" class="chr" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
             <div class="hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
             <div class="meta">🃏 ${p.handCount}${p.dist ? ` · 📏 ${p.dist}` : ''}</div>
+            </div>
+            ${target ? '<span class="target-tag">' + (sel.target === 'range' || sel.target === 'dist1' ? 'В радиусе' : 'Можно выбрать') + '</span>' : ''}
             <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
         </div>`;
     }).join('');
     $('deck-count').textContent = s.deckCount;
-    $('discard-top').textContent = s.discardTop?.name || 'пуст';
+    $('discard-top').textContent = s.discardTop?.name || 'Сброс пуст';
+    const discardArt = $('discard-art');
+    discardArt.hidden = !s.discardTop?.key;
+    if (!discardArt.hidden) discardArt.src = cardArtUrl(s.discardTop);
     $('roster').innerHTML = seats;
     s.players.forEach(p => { prevHp[p.id] = p.hp; });
     document.querySelectorAll('.seat').forEach(el => {
         el.onclick = event => {
+            if (showRole(event)) return;
             const item = event.target.closest('.equipment');
             const player = s.players.find(p => p.id === el.dataset.id);
             if (item && !validTarget(sel, player)) {
@@ -320,6 +453,7 @@ function render() {
     if (!store.hidden) s.pending.cards.forEach(c => {
         const b = document.createElement('button');
         b.className = 'card small ' + c.type;
+        b.dataset.cardId = c.id;
         b.innerHTML = cardHTML(c);
         b.onclick = () => { if (s.pending.cur === myId) socket.emit(s.pending.type === 'store' ? 'pickStore' : 'drawChoice', { cardId: c.id }); };
         store.appendChild(b);
@@ -334,7 +468,7 @@ function render() {
         targets.append(btn(label, () => onSeat(player.id)));
     }
     if (eligible.length) {
-        const cancel = btn('Отмена', () => onCard(sel));
+        const cancel = btn('Отменить выбор', () => onCard(sel));
         cancel.className = 'ghost';
         targets.append(cancel);
     }
@@ -371,6 +505,7 @@ function render() {
         const selected = sel?.id === c.id || !!sidPick?.includes(c.id);
         const item = document.createElement('div');
         item.className = 'hand-card';
+        item.dataset.cardId = c.id;
         const play = document.createElement('button');
         play.className = `card ${c.type}`;
         play.classList.toggle('sel', selected);
@@ -401,5 +536,5 @@ function render() {
     }
 
     prevHand = new Set(s.me.hand.map(c => c.id));
-    $('log').innerHTML = s.log.slice().reverse().map(l => `<div>${esc(l)}</div>`).join('');
+    renderLog(s.log, s.players);
 }

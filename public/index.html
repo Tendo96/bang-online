@@ -19,6 +19,11 @@
         <form method="dialog"><button autofocus>Закрыть</button></form>
     </dialog>
 
+    <dialog id="role-dialog" aria-labelledby="role-title" aria-describedby="role-goal">
+        <h2 id="role-title"></h2>
+        <p id="role-goal"></p>
+        <form method="dialog"><button autofocus>Понятно</button></form>
+    </dialog>
     <dialog id="finish-dialog" aria-labelledby="finish-question">
         <p id="finish-question">Завершить партию для всех и вернуться в комнату?</p>
         <form method="dialog" class="actions">
@@ -66,34 +71,52 @@
             <header class="board-header">
                 <h2>Картечь</h2>
                 <button id="finish-btn" hidden>Завершить партию</button>
-                <div class="board-piles"><span>Колода <b id="deck-count"></b></span>
-                    <span>Сброс <b id="discard-top"></b></span></div>
             </header>
-            <div class="roster" id="roster"></div>
-        </section>
-        <section id="status">
-            <p id="prompt"></p>
-            <div id="store" hidden></div>
-            <div id="pick" hidden></div>
-            <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
-            <div class="actions">
-                <button id="sid-btn" hidden>Способность: 2 карты → ❤️</button>
-                <button id="take-btn" hidden>Принять урон</button>
-                <button id="end-btn" hidden>Завершить ход</button>
-                <button id="again-btn" hidden>Вернуться в салун</button>
+            <div class="table-layout">
+                <div class="board-piles">
+                    <div class="pile">
+                        <span class="deck-back"><b id="deck-count"></b></span>
+                        <span>Колода</span>
+                    </div>
+                    <div class="pile">
+                        <span class="discard-face"><img id="discard-art" alt="" hidden></span>
+                        <span id="discard-top"></span>
+                    </div>
+                </div>
+                <div class="roster" id="roster"></div>
             </div>
         </section>
-        <section id="hand-wrap">
-            <h3>Ваш персонаж и рука</h3>
-            <div class="hand-row">
-                <div id="char-info"></div>
-                <div id="hand"></div>
+        <div id="play-dock">
+            <section id="status">
+                <p id="prompt"></p>
+                <div id="store" hidden></div>
+                <div id="pick" hidden></div>
+                <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
+                <div class="actions">
+                    <button id="sid-btn" hidden>Способность: 2 карты → ❤️</button>
+                    <button id="take-btn" hidden>Принять урон</button>
+                    <button id="end-btn" hidden>Завершить ход</button>
+                    <button id="again-btn" hidden>Вернуться в салун</button>
+                </div>
+            </section>
+            <section id="hand-wrap">
+                <div class="hand-heading">
+                    <h3>Ваши карты</h3>
+                    <button id="open-log" type="button" class="ghost" aria-controls="log-wrap" aria-expanded="false">Журнал событий</button>
+                </div>
+                <div class="hand-row">
+                    <div id="char-info"></div>
+                    <div id="hand"></div>
+                </div>
+            </section>
+        </div>
+        <aside id="log-wrap" aria-labelledby="log-title">
+            <div class="log-heading">
+                <h3 id="log-title">Журнал событий</h3>
+                <button id="close-log" type="button" class="ghost">Закрыть</button>
             </div>
-        </section>
-        <section id="log-wrap">
-            <h3>Журнал</h3>
-            <div id="log"></div>
-        </section>
+            <div id="log" tabindex="0"></div>
+        </aside>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>

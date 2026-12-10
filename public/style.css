@@ -46,7 +46,21 @@ button:focus-visible, .card:focus-visible, .seat:focus-visible { outline: 3px so
     box-shadow: 1px 4px 8px #21150e99;
 }
 .seat::before { content: ""; position: absolute; top: 4px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: #584331; box-shadow: 1px 1px 1px #1d140b; }
-.seat .role.sheriff { color: #745000; } .seat .role.outlaw { color: #902e1d; }
+.seat:has(.role.sheriff) {
+    background: linear-gradient(90deg, #856841 1px, transparent 1px) 5px 0 / 1px 100% no-repeat,
+        linear-gradient(90deg, #856841 1px, transparent 1px) right 5px top / 1px 100% no-repeat,
+        linear-gradient(120deg, #fff4d8, #eacb91);
+}
+.seat .role.sheriff {
+    display: inline-flex; align-items: center; gap: .45em; margin: 3px auto;
+    padding: 2px 10px 2px 5px; background: #463820; color: #fff1c8;
+    border-radius: 2px; font-weight: bold; line-height: 1.25;
+}
+.seat .role.sheriff::before {
+    content: ""; width: 18px; height: 18px; background: #efc868;
+    clip-path: polygon(50% 0, 62% 33%, 98% 35%, 70% 57%, 80% 93%, 50% 72%, 20% 93%, 30% 57%, 2% 35%, 38% 33%);
+}
+ .seat .role.outlaw { color: #902e1d; }
 .seat .role.renegade { color: #26576d; } .seat .role.deputy { color: #355c37; }
 .seat .tbl:empty { display: none; }
 .seat.me { border-color: var(--dusk); }
@@ -108,11 +122,11 @@ button:focus-visible, .card:focus-visible, .seat:focus-visible { outline: 3px so
     border: 0; border-radius: 50%; color: var(--ink); background: transparent; font-size: 1.25rem;
 }
 .card-info:hover, .card-info:focus-visible { background: #f7e7bd; }
-#card-details, #finish-dialog {
+#card-details, #role-dialog, #finish-dialog {
     width: min(360px, calc(100% - 32px)); padding: 20px; border: 2px solid var(--brass);
     border-radius: 10px; background: var(--ivory); color: var(--ink);
 }
-#card-details::backdrop, #finish-dialog::backdrop { background: rgba(0,0,0,.75); }
+#role-dialog::backdrop, #card-details::backdrop, #finish-dialog::backdrop { background: rgba(0,0,0,.75); }
 #card-details h2 { font-size: 1.25rem; margin: 0; }
 #card-details p { margin: 12px 0 18px; }
 #targets button { min-height: 44px; overflow-wrap: anywhere; }
@@ -239,3 +253,157 @@ button:focus-visible, .card:focus-visible, .seat:focus-visible { outline: 3px so
 }
 .hand-card .card-info { isolation: isolate; }
 #card-details-art { display: block; width: 100%; max-height: 36svh; object-fit: contain; margin-bottom: 12px; }
+
+button.role-help { min-height: 32px; border: 0; background: transparent; padding: 2px 6px; font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+#role-dialog h2 { margin: 0; }
+
+/* Рассадка и общие стопки */
+.board-piles {
+    grid-area: center; justify-self: center; align-self: center; justify-content: center;
+    gap: 12px; padding: 10px 12px; margin: 12px auto 0;
+    background: #312416; border: 1px solid #b0915a; border-radius: 6px;
+}
+.pile { display: grid; justify-items: center; align-content: start; gap: 4px; width: 84px; text-align: center; line-height: 1.15; }
+.deck-back, .discard-face {
+    display: grid; place-items: center; width: 56px; height: 66px; overflow: hidden;
+    border-radius: 4px; border: 1px solid #c1a477;
+}
+.deck-back {
+    outline: 1px solid #a68a59; outline-offset: -5px;
+    background: repeating-linear-gradient(45deg, #6c3128 0 5px, #793c31 5px 9px);
+}
+.deck-back b { background: #42241e; padding: 4px 8px; border-radius: 3px; font-size: 1.15rem; }
+.discard-face { border-style: dashed; background: #4a3522; }
+.discard-face img { width: 100%; height: 100%; object-fit: cover; }
+@media (min-width: 860px) {
+    .table-layout {
+        display: grid; gap: clamp(8px, 1.4vw, 18px); padding-top: 16px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-areas: "northwest north northeast" "west center east" "southwest south southeast";
+    }
+    .roster { display: contents; }
+    .board-piles { margin: 0; }
+    .seat { grid-area: var(--position); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: center; gap: 6px; }
+    .seat:not(:has(.equipment)) { grid-template-columns: minmax(0, 1fr); }
+    .seat .tbl { align-content: center; border: 0; border-left: 1px solid #ae926b; padding: 0 0 0 5px; margin: 0; }
+}
+
+/* Рука и действия остаются у нижнего края окна. */
+#play-dock {
+    position: sticky; bottom: 0; z-index: 4; min-width: 0;
+    align-self: end; background: #2d231d; box-shadow: 0 -7px 22px #1a110bb3;
+    padding-bottom: env(safe-area-inset-bottom);
+}
+#play-dock #status { padding: 6px 10px; }
+#play-dock #prompt { margin: 0; font-size: 1rem; }
+#play-dock .actions, #targets, #pick, #store { gap: 5px; margin-top: 5px; }
+#play-dock .actions:not(:has(button:not([hidden]))) { display: none; }
+#play-dock #store, #play-dock #pick { flex-wrap: nowrap; overflow-x: auto; justify-content: safe center; }
+#play-dock #store > *, #play-dock #pick > * { flex-shrink: 0; }
+#play-dock #hand-wrap { padding: 6px 10px; }
+.hand-heading, .log-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#hand-wrap h3, #log-wrap h3 { margin: 0; }
+#hand-wrap .hand-row { align-items: center; flex-wrap: nowrap; gap: 10px; }
+#hand-wrap #char-info { flex: 0 0 116px; width: auto; }
+#hand-wrap #char-info .ccard { width: 100%; padding: 5px; }
+#hand-wrap #char-info .cc-art, #hand-wrap #char-info .cc-desc { display: none; }
+#hand-wrap #hand {
+    flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto;
+    padding: 7px; scroll-padding-inline: 7px;
+}
+#hand-wrap .hand-card { flex: 0 0 auto; }
+#hand-wrap .hand-card .card { height: min(158px, 22svh); min-height: 96px; }
+#hand-wrap .hand-card .art { height: min(68px, 10svh); }
+#hand-wrap .card.new { animation: none; }
+#open-log, #close-log { min-height: 36px; padding: 4px 9px; font-size: .88rem; }
+@media (min-width: 1100px) {
+    #game { width: min(100%, 1460px); max-width: 1460px; grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 310px); }
+    #players { grid-area: 1 / 1; }
+    #play-dock { grid-area: 2 / 1; }
+    #log-wrap { grid-area: 1 / 2 / 3; position: sticky; top: 16px; align-self: start; }
+    #log { max-height: calc(100svh - 92px); margin-top: 8px; }
+    #open-log, #close-log { display: none; }
+}
+@media (max-width: 1099px) {
+    #log-wrap { display: none; }
+    #log-wrap.is-open {
+        display: block; position: fixed; z-index: 10; inset: auto 10px 10px;
+        margin-left: auto; width: min(390px, calc(100% - 20px)); border: 1px solid #876c49;
+        border-radius: 6px; box-shadow: 0 6px 26px #0f0906;
+    }
+    #log { max-height: 45svh; margin-top: 8px; }
+}
+@media (max-width: 820px) {
+    #hand-wrap #char-info { display: none; }
+    #play-dock .actions button { padding: 5px 10px; }
+    #play-dock #targets { max-height: 20svh; overflow-y: auto; }
+}
+
+#hand-wrap .card .rule:not(.alternate) { display: none; }
+@media (min-width: 860px) {
+    #players { padding: clamp(12px, 1.5vw, 22px); }
+    .seat .seat-profile {
+        display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr);
+        grid-template-areas: "portrait name" "portrait role" "portrait health" "portrait meta";
+        align-items: center; column-gap: 5px;
+    }
+    .seat-profile > .nm { grid-area: name; font-size: .95rem; }
+    .seat-profile > .role { grid-area: role; justify-self: center; }
+    .seat-profile > .chr { grid-area: portrait; margin: 0; font-size: .76rem; }
+    .seat-profile > .hp { grid-area: health; }
+    .seat-profile > .meta { grid-area: meta; }
+    .seat .seat-profile .portrait { width: clamp(42px, 5vw, 62px); max-width: 100%; }
+    .seat:has(.equipment) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+
+#finish-btn { background: transparent; color: #f5dfb6; border: 1px solid #bd9b6b; }
+#finish-btn:hover { background: #503524; }
+.seat .target-tag {
+    grid-column: 1 / -1; display: block; justify-self: center; width: fit-content;
+    margin: 4px auto 0; padding: 2px 8px; border-radius: 2px;
+    background: #762f23; color: #fff3da; font-size: .79rem; font-weight: bold;
+}
+#log .log-player { color: #fff1d2; }
+#log .log-card { color: #f1c778; font-weight: 700; }
+#log .log-turn { color: #e4b96e; padding-top: 6px; margin-top: 5px; border-top: 1px solid #88683e; }
+#log .log-turn:first-child { margin-top: 0; border-top: 0; padding-top: 2px; }
+
+.card.small.card-flight {
+    position: fixed; top: 0; left: 0; z-index: 12; pointer-events: none;
+    width: 64px; height: 88px; box-shadow: 0 6px 16px #21150996;
+}
+.card-flight.small .art { height: 49px; }
+.card-flight.small .nm { font-size: .64rem; }
+
+@media (max-width: 859px) {
+    #players { padding: 9px; }
+    .board-header { padding-bottom: 6px; gap: 5px 8px; }
+    #finish-btn { min-height: 36px; font-size: .82rem; padding: 4px 8px; }
+    .table-layout .board-piles { margin-top: 6px; padding: 4px 8px; }
+    .pile { grid-template-columns: auto 1fr; align-items: center; width: auto; font-size: .78rem; }
+    .deck-back, .discard-face { width: 32px; height: 36px; }
+    .deck-back b { font-size: .85rem; padding: 2px 3px; }
+    .roster { gap: 6px; padding-top: 8px; }
+    .seat { flex-basis: calc(50% - 3px); padding: 10px 4px 5px; }
+    .seat .seat-profile {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas: "portrait name" "portrait role" "portrait health" "portrait meta";
+        align-items: center; column-gap: 3px;
+    }
+    .seat-profile > .nm { grid-area: name; font-size: .86rem; }
+    .seat-profile > .role { grid-area: role; justify-self: center; font-size: .74rem; min-height: 0; }
+    .seat-profile > .chr { grid-area: portrait; margin: 0; font-size: .69rem; }
+    .seat-profile > .hp { grid-area: health; font-size: .64rem; }
+    .seat-profile > .meta { grid-area: meta; font-size: .74rem; }
+    .seat .seat-profile .portrait { width: 43px; max-width: 100%; }
+    .seat .role.sheriff { padding: 1px 3px; gap: 2px; }
+    .seat .role.sheriff::before { width: 11px; height: 11px; }
+    .seat .tbl { padding-top: 3px; margin-top: 3px; }
+    .seat .equipment { width: 38px; height: 34px; }
+    #play-dock #prompt { line-height: 1.2; }
+}
+
+.card.small.card-flight-back {
+    background: repeating-linear-gradient(45deg, #6c3128 0 5px, #793c31 5px 9px);
+    border-color: #c1a477; outline: 1px solid #a68a59; outline-offset: -6px;
+}

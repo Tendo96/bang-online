@@ -13,7 +13,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-const MIN_PLAYERS = 2;          // для настоящей игры поставьте 4
+const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 7;
 const BOT_DELAY = 15000;        // через сколько мс автопилот ходит за отключившегося
 const TTL = 10 * 60 * 1000;     // сколько хранить отключившегося игрока и пустую комнату
@@ -41,7 +41,13 @@ function sendTo(r, pid) {
     if (r.game && r.game.byId(pid)) emitTo(pid, 'state', r.game.viewFor(pid));
 }
 const sendRoom = r => r.members.forEach(m => sendTo(r, m.id));
-const sendStates = r => r.game && r.game.players.forEach(p => emitTo(p.id, 'state', r.game.viewFor(p.id)));
+function sendStates(r) {
+    const flights = r.game.cardFlights.splice(0);
+    for (const player of r.game.players) {
+        if (flights.length) emitTo(player.id, 'cardFlights', flights);
+        emitTo(player.id, 'state', r.game.viewFor(player.id));
+    }
+}
 
 function removeMember(r, pid) {
     r.members = r.members.filter(m => m.id !== pid);
@@ -142,7 +148,7 @@ io.on('connection', socket => {
         const s = me(), r = s && rooms.get(s.room);
         if (!r || r.game || hostOf(r) !== s.pid) return;
         const list = r.members.filter(m => m.bot || online(m.id));
-        if (list.length < MIN_PLAYERS) return err(`Нужно минимум ${MIN_PLAYERS} игрока онлайн`);
+        if (list.length < MIN_PLAYERS) return err(`Для начала партии нужно минимум ${MIN_PLAYERS} участника, включая ботов`);
         r.members.filter(m => !m.bot && !online(m.id)).forEach(m => { const x = byPid.get(m.id); if (x) x.room = null; });
         r.members = list;
         r.game = new Game(list);
@@ -172,8 +178,9 @@ io.on('connection', socket => {
     const act = fn => data => {
         const s = me(), r = s && rooms.get(s.room);
         if (!r || !r.game) return;
+        let res;
         try {
-            const res = fn(r.game, s.pid, data && typeof data === 'object' ? data : {});
+            res = fn(r.game, s.pid, data && typeof data === 'object' ? data : {});
             if (res && !res.ok) err(res.err);
         } catch (e) { console.error(e); err('Ошибка сервера'); }
         sendStates(r); schedule(r);
