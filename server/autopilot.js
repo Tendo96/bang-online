@@ -2,6 +2,7 @@
 
 function autoStep(game) {
     const pending = game.pending;
+    if (pending?.type === 'check') return game.autoCheck();
     if (pending?.type === 'store') return game.pickStore(pending.cur, pending.cards[0].id);
     if (pending && pending.type !== 'draw') return game.respond(pending.cur, null);
 

@@ -32,6 +32,22 @@
         </form>
     </dialog>
 
+    <dialog id="sound-settings" aria-labelledby="sound-settings-title">
+        <h2 id="sound-settings-title">Настройки</h2>
+        <label class="sound-option"><input id="sound-option" type="checkbox"> Звуки карт и сигнал хода</label>
+        <form method="dialog"><button autofocus>Готово</button></form>
+    </dialog>
+
+    <dialog id="edition" class="edition" aria-labelledby="edition-title">
+        <header class="edition-masthead">Вестник Картечи</header>
+        <h2 id="edition-title"></h2>
+        <div id="edition-winners" class="edition-winners"></div>
+        <div class="edition-actions">
+            <form method="dialog"><button class="edition-more" autofocus>Посмотреть стол</button></form>
+            <button type="button" id="edition-again">Вернуться в салун</button>
+        </div>
+    </dialog>
+
     <div class="saloon">
         <header class="masthead"><h1>Картечь</h1></header>
         <div class="arrival-art" aria-hidden="true"></div>
@@ -70,8 +86,13 @@
         <section id="players">
             <header class="board-header">
                 <h2>Картечь</h2>
+                <button id="settings-btn" class="ghost" type="button" aria-haspopup="dialog">Настройки</button>
                 <button id="finish-btn" hidden>Завершить партию</button>
             </header>
+            <nav class="seat-map" aria-labelledby="seat-map-title">
+                <h3 id="seat-map-title">Места по кругу</h3>
+                <ol id="seat-map-list"></ol>
+            </nav>
             <div class="table-layout">
                 <div class="board-piles">
                     <div class="pile">
@@ -79,7 +100,7 @@
                         <span>Колода</span>
                     </div>
                     <div class="pile">
-                        <span class="discard-face"><img id="discard-art" alt="" hidden></span>
+                        <span class="discard-face"><img id="discard-art" alt="" hidden><span id="discard-value" hidden></span></span>
                         <span id="discard-top"></span>
                     </div>
                 </div>
@@ -89,19 +110,22 @@
         <div id="play-dock">
             <section id="status">
                 <p id="prompt"></p>
+                <p id="autopilot-countdown" hidden></p>
                 <div id="store" hidden></div>
                 <div id="pick" hidden></div>
                 <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
                 <div class="actions">
-                    <button id="sid-btn" hidden>Способность: 2 карты → ❤️</button>
+                    <button id="sid-btn" hidden>Лечение за 2 карты</button>
                     <button id="take-btn" hidden>Принять урон</button>
                     <button id="end-btn" hidden>Завершить ход</button>
+                    <button class="ghost" id="edition-btn" hidden>Итоги партии</button>
                     <button id="again-btn" hidden>Вернуться в салун</button>
                 </div>
             </section>
             <section id="hand-wrap">
                 <div class="hand-heading">
                     <h3>Ваши карты</h3>
+                    <button id="sound-btn" class="ghost" type="button" aria-label="Звук" aria-pressed="false">Звук выкл.</button>
                     <button id="open-log" type="button" class="ghost" aria-controls="log-wrap" aria-expanded="false">Журнал событий</button>
                 </div>
                 <div class="hand-row">
@@ -120,6 +144,7 @@
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
+    <script src="table-audio.js"></script>
     <script src="client.js"></script>
 </body>
 </html>

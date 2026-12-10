@@ -11,6 +11,7 @@ class Game {
         this.discard = [];
         this.logLines = [];
         this.cardFlights = [];
+        this.cardEffects = [];
         this.pending = null;   // ожидание ответа: bang | gatling | indians | duel | store
         this.phase = 'play';   // play | discard | over
         this.winner = null;
@@ -54,17 +55,37 @@ class Game {
         return out;
     }
 
-    // «Вскрыть» верхнюю карту колоды (draw!)
-    // Отис Подкова вскрывает две карты и берёт ту, что ему выгоднее (good — условие успеха)
-    flip(who, good) {
-        const lucky = who?.char === 'LUCKY' && good;
-        const cards = this.draw(lucky ? 2 : 1);
-        const [a, b] = cards;
-        this.discard.push(...cards);
-        if (!a) return { rank: '?', suit: '' };
-        if (!b) return a;
-        this.say(`${who.name} вскрывает две карты: ${a.rank}${a.suit} и ${b.rank}${b.suit}`);
-        return (good(a) || !good(b)) ? a : b;
+    checkCard(player, kind, isGood, resolve) {
+        const cards = this.draw(player.char === 'LUCKY' ? 2 : 1);
+        if (cards.length < 2) {
+            this.discard.push(...cards);
+            resolve(cards[0] || { rank: '?', suit: '' });
+            return;
+        }
+
+        const [first, second] = cards;
+        this.say(`${player.name} вскрывает две карты: ${first.rank}${first.suit} и ${second.rank}${second.suit}`);
+        this.pending = { type: 'check', kind, cur: player.id, cards, previous: this.pending, isGood, resolve };
+    }
+
+    chooseCheck(pid, cardId) {
+        const check = this.pending;
+        if (check?.type !== 'check' || check.cur !== pid) return fail('Сейчас не нужно выбирать карту проверки');
+        const selected = check.cards.find(card => card.id === cardId);
+        if (!selected) return fail('Выберите одну из двух вскрытых карт');
+
+        this.pending = check.previous;
+        this.discard.push(...check.cards.filter(card => card !== selected), selected);
+        this.say(`${this.byId(pid).name} выбирает ${selected.rank}${selected.suit}`);
+        check.resolve(selected);
+        if (!this.winner) this.suzy();
+        return ok;
+    }
+
+    autoCheck() {
+        const check = this.pending;
+        const selected = check.cards.find(check.isGood) || check.cards[0];
+        return this.chooseCheck(check.cur, selected.id);
     }
 
     others(p) {
@@ -87,16 +108,20 @@ class Game {
         return Math.max(1, r);
     }
 
-    // Сколько «промахов» дала бочка (и встроенная бочка Огюста Бондаря); останавливается, когда набрано need
-    tryBarrel(t, need = 1) {
-        const tries = (this.has(t, 'BARREL') ? 1 : 0) + (t.char === 'JOURDONNAIS' ? 1 : 0);
+    tryBarrel(target, need, resolve) {
+        let tries = Number(this.has(target, 'BARREL')) + Number(target.char === 'JOURDONNAIS');
         let hits = 0;
-        for (let i = 0; i < tries && hits < need; i++) {
-            const f = this.flip(t, c => c.suit === '♥'), hit = f.suit === '♥';
-            this.say(`${t.name} проверяет бочку: ${f.rank}${f.suit} — ${hit ? 'выстрел мимо!' : 'не повезло'}`);
-            if (hit) hits++;
-        }
-        return hits;
+        const nextCheck = () => {
+            if (tries === 0 || hits >= need) return resolve(hits);
+            tries--;
+            this.checkCard(target, 'barrel', card => card.suit === '♥', card => {
+                const hit = card.suit === '♥';
+                this.say(`${target.name} проверяет бочку: ${card.rank}${card.suit} — ${hit ? 'выстрел мимо!' : 'не повезло'}`);
+                if (hit) hits++;
+                nextCheck();
+            });
+        };
+        nextCheck();
     }
 
     // Элла Пустая Ладонь берёт карту, как только рука опустела
@@ -116,32 +141,44 @@ class Game {
         this.phase = 'play';
         this.say(`— Ход игрока ${p.name} —`);
 
-        const dyn = p.table.find(c => c.key === 'DYNAMITE');
-        if (dyn) {
-            const f = this.flip(p, c => !isExplosion(c));
-            p.table.splice(p.table.indexOf(dyn), 1);
-            this.say(`${p.name} проверяет пороховой заряд: ${f.rank}${f.suit}`);
-            if (isExplosion(f)) {
-                this.drop(dyn);
+        const charge = p.table.find(card => card.key === 'DYNAMITE');
+        if (!charge) return this.checkPrison(p);
+
+        this.checkCard(p, 'dynamite', card => !isExplosion(card), card => {
+            p.table.splice(p.table.indexOf(charge), 1);
+            this.say(`${p.name} проверяет пороховой заряд: ${card.rank}${card.suit}`);
+            if (isExplosion(card)) {
+                this.drop(charge);
                 this.say('💥 Пороховой заряд взорвался! −3 ❤️');
                 this.damage(p, 3, null);
                 if (this.winner) return;
                 if (!p.alive) return this.nextTurn();
             } else {
-                this.nextAlive(p).table.push(dyn);
+                this.nextAlive(p).table.push(charge);
                 this.say('Пороховой заряд переходит к следующему игроку');
             }
-        }
+            this.checkPrison(p);
+        });
+    }
 
-        const prison = p.table.find(c => c.key === 'PRISON');
-        if (prison) {
+    checkPrison(p) {
+        const prison = p.table.find(card => card.key === 'PRISON');
+        if (!prison) return this.drawForTurn(p);
+
+        this.checkCard(p, 'prison', card => card.suit === '♥', card => {
             p.table.splice(p.table.indexOf(prison), 1);
             this.drop(prison);
-            const f = this.flip(p, c => c.suit === '♥');
-            if (f.suit === '♥') this.say(`${p.name} выходит из тюрьмы (${f.rank}${f.suit})`);
-            else { this.say(`${p.name} остаётся в тюрьме (${f.rank}${f.suit}) и пропускает ход`); return this.nextTurn(); }
-        }
+            if (card.suit === '♥') {
+                this.say(`${p.name} выходит из тюрьмы (${card.rank}${card.suit})`);
+                this.drawForTurn(p);
+            } else {
+                this.say(`${p.name} остаётся в тюрьме (${card.rank}${card.suit}) и пропускает ход`);
+                this.nextTurn();
+            }
+        });
+    }
 
+    drawForTurn(p) {
         if (p.char === 'KIT') {
             const three = this.draw(3);
             if (three.length === 3) { this.pending = { type: 'draw', kind: 'KIT', from: p.id, cur: p.id, cards: three }; return; }
@@ -172,6 +209,7 @@ class Game {
 
     // ---------- урон и смерть ----------
     damage(p, n, src) {
+        const before = p.hp;
         p.hp -= n;
         // Автоматически пьём пиво, если оно спасает от смерти (пока в игре больше двух)
         while (p.hp <= 0 && this.alive().length > 2) {
@@ -195,6 +233,8 @@ class Game {
                 }
             }
         }
+        const lost = before - p.hp;
+        if (lost > 0) this.cardEffects.push({ playerId: p.id, kind: 'damage', amount: lost });
         this.suzy();
     }
 
@@ -265,8 +305,11 @@ class Game {
                 take(); this.drop(c); this.bangUsed = true;
                 this.say(`${p.name} играет «${c.name}» против ${t.name}`);
                 const need = p.char === 'SLAB' ? 2 : 1;
-                const left = need - this.tryBarrel(t, need);
-                if (left > 0) this.pending = { type: 'bang', from: p.id, cur: t.id, needs: left };
+                this.tryBarrel(t, need, hits => {
+                    const left = need - hits;
+                    if (left > 0) this.pending = { type: 'bang', from: p.id, cur: t.id, needs: left };
+                    else this.cardEffects.push({ playerId: t.id, kind: 'cover' });
+                });
                 break;
             }
 
@@ -360,8 +403,14 @@ class Game {
         while (pd.queue.length) {
             const t = this.byId(pd.queue.shift());
             if (!t.alive) continue;
-            if (pd.type === 'gatling' && this.tryBarrel(t)) continue;
             pd.cur = t.id;
+            if (pd.type === 'gatling') {
+                this.tryBarrel(t, 1, hits => {
+                    if (!hits) return;
+                    this.cardEffects.push({ playerId: t.id, kind: 'cover' });
+                    this.nextInQueue();
+                });
+            }
             return;
         }
         this.pending = null;
@@ -371,7 +420,7 @@ class Game {
     // Ответ на выстрел / индейцев / дуэль: карта или отказ (cardId = null)
     respond(pid, cardId) {
         const pd = this.pending;
-        if (!pd || pd.type === 'store' || pd.type === 'draw' || pd.cur !== pid) return fail('Сейчас от вас не требуется ответ');
+        if (!pd || pd.type === 'store' || pd.type === 'draw' || pd.type === 'check' || pd.cur !== pid) return fail('Сейчас от вас не требуется ответ');
         const p = this.byId(pid);
         const need = (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
         const allowed = p.char === 'CALAMITY' ? ['MISSED', 'BANG'] : [need];
@@ -385,8 +434,16 @@ class Game {
             this.cardFlights.push({ from: pid, to: opponent, card: c, zone: 'discard' });
             this.say(`${p.name} отвечает картой «${c.name}»`);
             if (pd.type === 'duel') pd.cur = pd.cur === pd.from ? pd.target : pd.from;
-            else if (pd.type === 'bang') { pd.needs = (pd.needs || 1) - 1; if (pd.needs <= 0) this.pending = null; }
-            else this.nextInQueue();
+            else if (pd.type === 'bang') {
+                pd.needs = (pd.needs || 1) - 1;
+                if (pd.needs <= 0) {
+                    this.pending = null;
+                    this.cardEffects.push({ playerId: pid, kind: 'cover' });
+                }
+            } else {
+                if (pd.type === 'gatling') this.cardEffects.push({ playerId: pid, kind: 'cover' });
+                this.nextInQueue();
+            }
             this.suzy();
             return ok;
         }
@@ -451,7 +508,7 @@ class Game {
         if (this.winner) return fail('Игра окончена');
         if (!p || !p.alive || p.char !== 'SID') return fail('У вашего персонажа нет такой способности');
         const myTurn = this.cur === p && this.phase === 'play' && !pd;
-        const responding = pd && pd.cur === pid && pd.type !== 'store' && pd.type !== 'draw';
+        const responding = pd && pd.cur === pid && pd.type !== 'store' && pd.type !== 'draw' && pd.type !== 'check';
         if (!myTurn && !responding) return fail('Сейчас нельзя использовать способность');
         if (p.hp >= p.maxHp) return fail('Здоровье уже полное');
         const uniq = [...new Set(Array.isArray(ids) ? ids : [])];
@@ -495,7 +552,8 @@ class Game {
     viewFor(pid) {
         const me = this.byId(pid);
         const pd = this.pending;
-        const need = !pd || pd.type === 'store' || pd.type === 'draw' ? null : (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
+        const top = this.discard.at(-1);
+        const need = !pd || pd.type === 'store' || pd.type === 'draw' || pd.type === 'check' ? null : (pd.type === 'bang' || pd.type === 'gatling') ? 'MISSED' : 'BANG';
 
         // Тэсс Перевёртыш: клиент видит «На мушке» и «За укрытие» так, как их сейчас можно сыграть
         let hand = me.hand;
@@ -523,12 +581,12 @@ class Game {
             phase: this.phase,
             bangUsed: this.bangUsed,
             deckCount: this.deck.length,
-            discardTop: this.discard.length ? { key: this.discard[this.discard.length - 1].key, icon: this.discard[this.discard.length - 1].icon, name: this.discard[this.discard.length - 1].name } : null,
+            discardTop: top ? { key: top.key, icon: top.icon, name: top.name, rank: top.rank, suit: top.suit } : null,
             winner: this.winner,
             log: this.logLines,
             pending: pd && {
                 type: pd.type, kind: pd.kind || null, from: pd.from, cur: pd.cur, target: pd.target || null, need, needs: pd.needs || 1,
-                cards: (pd.type === 'store' || (pd.type === 'draw' && pd.cur === pid)) ? pd.cards : undefined
+                cards: (pd.type === 'store' || (['draw', 'check'].includes(pd.type) && pd.cur === pid)) ? pd.cards : undefined
             }
         };
     }

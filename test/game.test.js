@@ -37,7 +37,8 @@ test('Lucky only reveals one card when the discard pile is empty', () => {
     game.discard = [];
     game.logLines = [];
 
-    const revealed = game.flip({ name: 'Lucky', char: 'LUCKY' }, () => false);
+    let revealed;
+    game.checkCard({ name: 'Lucky', char: 'LUCKY' }, 'barrel', () => false, card => { revealed = card; });
 
     assert.equal(revealed, last);
     assert.deepEqual(game.discard, [last]);
@@ -51,7 +52,16 @@ test('Lucky can reveal a second card from the reshuffled discard pile', () => {
     game.deck = [first];
     game.discard = [second];
 
-    const revealed = game.flip({ name: 'Lucky', char: 'LUCKY' }, card => card.suit === '♥');
+    const player = game.cur;
+    game.pending = null;
+    player.char = 'LUCKY';
+    let revealed;
+    game.checkCard(player, 'barrel', card => card.suit === '♥', card => { revealed = card; });
+    assert.equal(revealed, undefined);
+    assert.deepEqual(game.pending.cards, [first, second]);
+    assert.equal(game.chooseCheck(game.nextAlive(player).id, second.id).ok, false);
+    assert.equal(game.chooseCheck(player.id, 'unknown').ok, false);
+    assert.equal(game.chooseCheck(player.id, second.id).ok, true);
 
     assert.equal(revealed, second);
     assert.deepEqual(game.discard, [first, second]);
@@ -83,4 +93,106 @@ test('every playable card emits a public flight without exposing drawn faces', (
             assert.equal(effect.card, undefined, key);
         }
     }
+});
+
+test('prison does not reuse itself as a check card, including a second Lucky draw', () => {
+    for (const [character, deck] of [['SID', []], ['LUCKY', [{ id: 'check', suit: '♦', rank: '8' }]]]) {
+        const game = createGame();
+        const prisoner = game.nextAlive(game.cur);
+        game.turn = game.players.indexOf(prisoner);
+        game.pending = null;
+        prisoner.char = character;
+        prisoner.table = [{ id: 'jail', key: 'PRISON', suit: '♥', rank: '7' }];
+        game.deck = deck;
+        game.discard = [];
+        game.startTurn();
+
+        assert.notEqual(game.cur, prisoner);
+        assert(game.logLines.some(line => line.includes('пропускает ход')));
+    }
+});
+
+test('powder charge is resolved before prison', () => {
+    const game = createGame();
+    const prisoner = game.nextAlive(game.cur);
+    game.turn = game.players.indexOf(prisoner);
+    game.pending = null;
+    prisoner.char = 'SID';
+    prisoner.hp = 4;
+    prisoner.table = [{ id: 'jail', key: 'PRISON' }, { id: 'powder', key: 'DYNAMITE' }];
+    game.deck = [{ id: 'jail-check', suit: '♥', rank: 'Q' }, { id: 'powder-check', suit: '♠', rank: '5' }];
+    game.discard = [];
+    game.logLines = [];
+    game.startTurn();
+
+    assert.equal(game.cur, prisoner);
+    assert.equal(prisoner.hp, 1);
+    assert(game.logLines.findIndex(line => line.includes('взорвался')) < game.logLines.findIndex(line => line.includes('выходит из тюрьмы')));
+    assert(game.cardEffects.some(effect => effect.kind === 'damage' && effect.amount === 3));
+});
+
+test('Lucky can choose the unsuccessful barrel card and the shot still needs a response', () => {
+    const game = createGame();
+    const shooter = game.cur;
+    const target = game.nextAlive(shooter);
+    game.pending = null;
+    shooter.char = 'SID';
+    target.char = 'LUCKY';
+    shooter.hand = [{ id: 'shot', key: 'BANG', type: 'brown', target: 'range' }];
+    target.table = [{ key: 'BARREL' }];
+    game.deck = [{ id: 'good', suit: '♥', rank: 'A' }, { id: 'bad', suit: '♣', rank: '3' }];
+    game.discard = [];
+
+    assert.equal(game.play(shooter.id, 'shot', target.id).ok, true);
+    assert.equal(game.pending.type, 'check');
+    assert.equal(game.viewFor(shooter.id).pending.cards, undefined);
+    assert.equal(game.viewFor(target.id).pending.cards.length, 2);
+    assert.equal(game.respond(target.id, null).ok, false);
+    assert.equal(game.chooseCheck(target.id, 'bad').ok, true);
+    assert.equal(game.pending.type, 'bang');
+    assert.equal(game.pending.cur, target.id);
+});
+
+test('Lucky chooses separately for powder charge and prison', () => {
+    const game = createGame();
+    const lucky = game.nextAlive(game.cur);
+    game.turn = game.players.indexOf(lucky);
+    lucky.char = 'LUCKY';
+    lucky.table = [{ id: 'prison', key: 'PRISON' }, { id: 'charge', key: 'DYNAMITE' }];
+    game.deck = [
+        { id: 'out', suit: '♥', rank: 'K' },
+        { id: 'stay', suit: '♣', rank: 'K' },
+        { id: 'safe', suit: '♦', rank: '4' },
+        { id: 'boom', suit: '♠', rank: '3' }
+    ];
+    game.discard = [];
+    game.pending = null;
+    const hp = lucky.hp;
+    game.startTurn();
+
+    assert.equal(game.pending.kind, 'dynamite');
+    assert.equal(game.autoCheck().ok, true);
+    assert.equal(lucky.hp, hp);
+    assert.equal(game.pending.kind, 'prison');
+    assert.equal(game.chooseCheck(lucky.id, 'stay').ok, true);
+    assert.notEqual(game.cur, lucky);
+});
+
+test('Gatling resumes at the next player after Lucky chooses a successful barrel card', () => {
+    const game = new Game(['a', 'b', 'c', 'd'].map(id => ({ id, name: id })));
+    const shooter = game.cur;
+    const [lucky, next] = game.others(shooter);
+    game.players.forEach(p => { p.char = 'SID'; });
+    lucky.char = 'LUCKY';
+    lucky.table = [{ key: 'BARREL' }];
+    shooter.hand = [{ id: 'gatling', key:'GATLING', type:'brown' }];
+    game.pending = null;
+    game.deck = [{ id: 'miss', suit: '♥', rank: '3' }, { id: 'hit', suit: '♠', rank: '7' }];
+    game.discard = [];
+
+    assert.equal(game.play(shooter.id, 'gatling').ok, true);
+    assert.equal(game.pending.cur, lucky.id);
+    assert.equal(game.chooseCheck(lucky.id, 'miss').ok, true);
+    assert.equal(game.pending.type, 'gatling');
+    assert.equal(game.pending.cur, next.id);
 });

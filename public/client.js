@@ -16,6 +16,10 @@ let pickFor = null;  // {card, target} для «Ловкая рука» и «С�
 let inGame = false;
 let prevHp = {};     // для анимации урона
 let prevHand = null; // для анимации раздачи карт
+const flightEnds = new Map();
+const seatOutcomes = new Map();
+let autopilotTicker;
+let editionTimer;
 let sidPick = null;  // выбранные карты для способности персонажа
 
 const show = id => ['login', 'menu', 'lobby', 'game'].forEach(s => { $(s).hidden = s !== id; });
@@ -49,13 +53,35 @@ $('confirm-finish').onclick = () => {
     if (hostedGame && socket.connected) socket.emit('finishGame', hostedGame);
 };
 $('again-btn').onclick = () => socket.emit('backToLobby');
+$('edition-again').onclick = $('again-btn').onclick;
+$('edition-btn').onclick = () => showEdition(S);
 $('end-btn').onclick = () => socket.emit('endTurn');
 $('sid-btn').onclick = () => { sidPick = sidPick ? null : []; sel = null; pickFor = null; render(); };
 $('take-btn').onclick = () => socket.emit('respond', { cardId: null });
 
+const soundButton = $('sound-btn');
+const soundOption = $('sound-option');
+function syncSoundControls() {
+    const enabled = tableAudio.enabled;
+    soundButton.textContent = enabled ? 'Звук вкл.' : 'Звук выкл.';
+    soundButton.setAttribute('aria-pressed', String(enabled));
+    soundOption.checked = enabled;
+}
+function setSound(enabled) {
+    tableAudio.setEnabled(enabled);
+    syncSoundControls();
+}
+soundButton.onclick = () => setSound(!tableAudio.enabled);
+soundOption.onchange = () => setSound(soundOption.checked);
+$('settings-btn').onclick = () => $('sound-settings').showModal();
+syncSoundControls();
+document.addEventListener('pointerdown', tableAudio.unlock, { passive: true });
+document.addEventListener('keydown', tableAudio.unlock);
+
 socket.on('errorMsg', toast);
 socket.on('disconnect', () => {
     hostedGame = null;
+    showAutopilotCountdown(null);
     $('finish-dialog').close();
     $('finish-btn').hidden = true;
     toast('Связь потеряна, переподключаемся…');
@@ -74,6 +100,13 @@ socket.on('room', d => {
     if (!d.inGame) {
         document.querySelectorAll('.card-flight').forEach(card => card.remove());
         toggleEventLog(false);
+        showAutopilotCountdown(null);
+        flightEnds.clear();
+        clearTimeout(editionTimer);
+        for (const outcome of seatOutcomes.values()) clearTimeout(outcome.timer);
+        seatOutcomes.clear();
+        $('sound-settings').close();
+        $('edition').close();
         $('role-dialog').close();
         $('card-details').close();
         $('modal').hidden = true;
@@ -96,7 +129,8 @@ socket.on('room', d => {
 });
 
 socket.on('cardFlights', flights => {
-    if (!inGame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!inGame) return;
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const seat = id => document.querySelector(`.seat[data-id="${CSS.escape(id)}"]`);
     const deck = document.querySelector('.deck-back');
@@ -113,10 +147,22 @@ socket.on('cardFlights', flights => {
 
     let nextStart = 0;
     for (const { from, to, card, zone } of flights) {
+        const visitsTarget = zone === 'discard' && Boolean(to);
+        const duration = visitsTarget ? 750 : 480;
+        tableAudio.card(zone, nextStart / 1000, visitsTarget);
+        const delay = nextStart;
+        nextStart += card ? duration : 100;
+        if (reduceMotion) continue;
+        if (zone === 'discard') {
+            const end = performance.now() + delay + duration;
+            if (from) flightEnds.set(from, end);
+            if (to) flightEnds.set(to, end);
+        }
+        const cardMatch = card ? `[data-card-id="${CSS.escape(card.id)}"]` : null;
         const source = from === 'deck' ? deck
             : from === 'discard' ? discard
-            : from === 'store' ? $('store').querySelector(`[data-card-id="${CSS.escape(card.id)}"]`) || deck
-            : from === myId ? $('hand').querySelector(`[data-card-id="${CSS.escape(card.id)}"]`) || seat(from)
+            : from === 'store' ? (cardMatch && $('store').querySelector(cardMatch)) || deck
+            : from === myId ? (cardMatch && $('hand').querySelector(cardMatch)) || seat(from)
             : seat(from);
         const recipient = to ? seat(to) : null;
         const destination = zone === 'discard' ? discard
@@ -132,28 +178,83 @@ socket.on('cardFlights', flights => {
 
         const origin = position(source, .8);
         const frames = [{ transform: origin, opacity: 0 }, { transform: origin, opacity: 1, offset: .06 }];
-        const visitsTarget = zone === 'discard' && recipient;
-        if (visitsTarget) {
+        if (visitsTarget && recipient) {
             const transform = position(recipient);
             frames.push({ transform, offset: .46 }, { transform, offset: .64 });
         }
         frames.push({ transform: position(destination, .72), opacity: .35 });
-        const duration = visitsTarget ? 750 : 480;
         const animation = flight.animate(frames, {
-            duration, delay: nextStart, fill: 'backwards', easing: 'ease-in-out',
+            duration, delay, fill: 'backwards', easing: 'ease-in-out',
         });
-        // Сыгранная карта уходит первой, затем виден вызванный ею добор.
-        nextStart += card ? duration : 100;
         animation.finished.then(() => flight.remove(), () => flight.remove());
     }
 });
 
+function drawSeatOutcome(playerId) {
+    const seat = $('roster').querySelector(`[data-id="${CSS.escape(playerId)}"]`);
+    if (!seat) return;
+    seat.querySelector('.seat-outcome')?.remove();
+    const outcome = seatOutcomes.get(playerId);
+    if (!outcome?.visible) return;
+    const badge = document.createElement('span');
+    badge.className = 'seat-outcome ' + outcome.kind;
+    badge.textContent = outcome.kind === 'cover' ? 'За укрытием' : `−${outcome.amount} здоровье`;
+    seat.append(badge);
+}
+
+socket.on('cardEffects', effects => {
+    if (!inGame) return;
+    for (const effect of effects) {
+        const { playerId } = effect;
+        clearTimeout(seatOutcomes.get(playerId)?.timer);
+        const now = performance.now();
+        const delay = Math.max(0, (flightEnds.get(playerId) || 0) - now);
+        const outcome = { ...effect, visible: false, until: now + delay + 1200 };
+        seatOutcomes.set(playerId, outcome);
+        outcome.timer = setTimeout(() => {
+            outcome.visible = true;
+            drawSeatOutcome(playerId);
+            outcome.timer = setTimeout(() => {
+                seatOutcomes.delete(playerId);
+                drawSeatOutcome(playerId);
+            }, 1200);
+        }, delay);
+    }
+});
+
+function showAutopilotCountdown(waiting) {
+    clearInterval(autopilotTicker);
+    const notice = $('autopilot-countdown');
+    notice.hidden = !waiting;
+    if (!waiting) return;
+    const deadline = performance.now() + waiting.remainingMs;
+    const update = () => {
+        const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        const name = nameOf(waiting.playerId);
+        notice.textContent = seconds
+            ? `${name} отключился · автопилот через ${seconds} с`
+            : `Автопилот делает ход за ${name}`;
+        if (!seconds) clearInterval(autopilotTicker);
+    };
+    autopilotTicker = setInterval(update, 200);
+    update();
+}
+
 // ---------- игра ----------
 socket.on('state', s => {
+    const justFinished = s.winner && !S?.winner;
+    if (!s.winner && s.turn === myId && S?.turn !== myId) tableAudio.turn();
     inGame = true; S = s;
     if (sel && (!s.me.hand.some(c => c.id === sel.id) || cardAction(sel) !== 'target')) sel = null;
     if (!sel || (pickFor && !validTarget(sel, s.players.find(p => p.id === pickFor.target.id)))) pickFor = null;
     show('game'); render();
+    showAutopilotCountdown(s.autopilot);
+    if (justFinished) {
+        const latestOutcome = Math.max(0, ...[...seatOutcomes.values()].map(outcome => outcome.until));
+        const delay = latestOutcome - performance.now();
+        if (delay > 0) editionTimer = setTimeout(() => showEdition(S), delay);
+        else showEdition(s);
+    }
 });
 
 function validTarget(card, player) {
@@ -225,6 +326,15 @@ function promptText() {
     if (sidPick) return `${myCharacter}: выберите две карты для сброса`;
     if (pd) {
         const mine = pd.cur === myId;
+        if (pd.type === 'check') {
+            if (!mine) return `${nameOf(pd.cur)} выбирает карту проверки`;
+            const hint = {
+                barrel: 'Бочка: черва даёт укрытие',
+                prison: 'Под арестом: черва освобождает',
+                dynamite: 'Пороховой заряд: пики от 2 до 9 вызывают взрыв',
+            };
+            return `Выберите одну из двух карт. ${hint[pd.kind]}`;
+        }
         if (pd.type === 'draw') return mine
             ? `${myCharacter}: ${pd.kind === 'KIT' ? 'верните одну из трёх карт на верх колоды' : 'откуда взять первую карту?'}`
             : `${nameOf(pd.cur)} берёт карты`;
@@ -345,13 +455,45 @@ $('log-wrap').addEventListener('keydown', event => {
     if (event.key === 'Escape' && $('log-wrap').classList.contains('is-open')) $('close-log').click();
 });
 
+function stat(kind, label, value) {
+    return `<span class="game-stat" role="img" aria-label="${label} ${value}" title="${label} ${value}">
+        <span class="stat-icon stat-${kind}" aria-hidden="true"></span><span aria-hidden="true">${value}</span>
+    </span>`;
+}
+
+function health(p) {
+    return stat('health', 'Здоровье', `${p.hp}/${p.maxHp}`);
+}
+
 const charCard = (p, big) => `<div class="ccard ${big ? 'big' : ''}">
-    <div class="cc-hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
+    <div class="cc-hp">${health(p)}</div>
     <div class="cc-art">${portrait(p.char.key) || CHAR_ICON[p.char.key] || '🤠'}</div>
     <div class="cc-name">${esc(p.char.name)}</div>
     <div class="cc-desc">${esc(p.char.desc)}</div>
     ${p.role ? roleButton(p.role, "cc-role") : ''}
 </div>`;
+
+const editions = {
+    'Отступник': { title: 'Отступник остался последним', roles: ['Отступник'] },
+    'Головорезы': { title: 'Головорезы одержали верх', roles: ['Головорез'] },
+    'Маршал и Конвойные': { title: 'Маршал удержал город', roles: ['Маршал', 'Конвойный'] },
+};
+
+function showEdition(game) {
+    clearTimeout(editionTimer);
+    const edition = editions[game?.winner];
+    const dialog = $('edition');
+    if (!edition || dialog.open) return;
+    $('edition-title').textContent = edition.title;
+    $('edition-winners').innerHTML = game.players
+        .filter(player => edition.roles.includes(player.role))
+        .map(player => `<figure>
+            ${portrait(player.char.key)}
+            <figcaption><strong>${esc(player.name)}</strong><span>${esc(player.role)}</span></figcaption>
+        </figure>`)
+        .join('');
+    dialog.showModal();
+}
 
 function openChar(p) {
     const m = $('modal');
@@ -389,23 +531,54 @@ function renderLog(lines, players) {
     }).join('');
 }
 
+function renderSeatMap(order, s) {
+    const list = $('seat-map-list');
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.seatId : null;
+    list.innerHTML = order.map((player, index) => {
+        const name = index === 0 ? 'Вы' : player.name;
+        const turn = player.alive && !s.winner && s.turn === player.id;
+        const label = `Место ${index + 1}. ${name}${player.alive ? '' : '. Выбыл'}${turn ? '. Ходит сейчас' : ''}`;
+        return `<li><button type="button" class="seat-chip${player.alive ? '' : ' is-out'}${turn ? ' is-turn' : ''}"
+            data-seat-id="${esc(player.id)}" aria-label="${esc(label)}" title="${esc(label)}">
+            <b>${index + 1}</b><span>${esc(name)}</span>
+        </button></li>`;
+    }).join('');
+    if (focused) list.querySelector(`[data-seat-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+$('seat-map-list').onclick = event => {
+    const chip = event.target.closest('.seat-chip');
+    if (!chip) return;
+    const seat = $('roster').querySelector(`[data-id="${CSS.escape(chip.dataset.seatId)}"]`);
+    seat?.scrollIntoView({
+        block: 'center',
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+};
+
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
 
     const selfIndex = s.players.findIndex(p => p.id === myId);
     const order = [...s.players.slice(selfIndex), ...s.players.slice(0, selfIndex)];
     const positions = TABLE_SEATS[order.length];
+    const neighbors = order[0].alive ? order.slice(1).filter(player => player.alive) : [];
+    renderSeatMap(order, s);
     const seats = order.map((p, index) => {
         const target = !pickFor && validTarget(sel, p);
+        const left = p === neighbors[0], right = p === neighbors.at(-1);
+        const side = left && right ? 'Слева и справа' : left ? 'Слева' : right ? 'Справа' : '';
         const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
-        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
+        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn && p.alive && !s.winner ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
             <div class="seat-profile">
-            <div class="nm">${esc(p.name)}${p.id === myId ? ' (вы)' : ''}</div>
-            ${p.role ? roleButton(p.role) : '<div class="role">❓ скрыто</div>'}
+            <div class="nm"><span class="seat-number" aria-hidden="true">${index + 1}</span>${esc(p.name)}${p.id === myId ? ' (вы)' : ''}</div>
+            ${p.role ? roleButton(p.role) : '<div class="role">Скрыто</div>'}
             <button type="button" class="chr" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
-            <div class="hp">${'❤️'.repeat(p.hp)}${'🖤'.repeat(Math.max(0, p.maxHp - p.hp))}</div>
-            <div class="meta">🃏 ${p.handCount}${p.dist ? ` · 📏 ${p.dist}` : ''}</div>
+            <div class="hp">${health(p)}</div>
+            <div class="meta">${stat('hand', 'Карт в руке', p.handCount)}${p.dist ? stat('range', 'Дальность', p.dist) : ''}</div>
+            ${side ? `<span class="seat-side">${side}</span>` : ''}
             </div>
+            ${p.alive ? '' : '<span class="out-stamp">Выбыл</span>'}
             ${target ? '<span class="target-tag">' + (sel.target === 'range' || sel.target === 'dist1' ? 'В радиусе' : 'Можно выбрать') + '</span>' : ''}
             <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
         </div>`;
@@ -415,7 +588,13 @@ function render() {
     const discardArt = $('discard-art');
     discardArt.hidden = !s.discardTop?.key;
     if (!discardArt.hidden) discardArt.src = cardArtUrl(s.discardTop);
+    const discardValue = $('discard-value');
+    const { rank, suit } = s.discardTop || {};
+    discardValue.hidden = !rank || !suit;
+    discardValue.textContent = rank && suit ? rank + suit : '';
+    discardValue.classList.toggle('red', suit === '♥' || suit === '♦');
     $('roster').innerHTML = seats;
+    seatOutcomes.forEach((_, playerId) => drawSeatOutcome(playerId));
     s.players.forEach(p => { prevHp[p.id] = p.hp; });
     document.querySelectorAll('.seat').forEach(el => {
         el.onclick = event => {
@@ -442,8 +621,9 @@ function render() {
         };
     });
     $('end-btn').hidden = !myTurn;
-    $('take-btn').hidden = !(s.pending && s.pending.cur === myId && s.pending.type !== 'store' && s.pending.type !== 'draw');
+    $('take-btn').hidden = !(s.pending && s.pending.cur === myId && s.pending.type !== 'store' && s.pending.type !== 'draw' && s.pending.type !== 'check');
     $('again-btn').hidden = !s.winner;
+    $('edition-btn').hidden = !s.winner;
     $('finish-btn').hidden = !hostedGame || !!s.winner;
     if (s.winner) $('finish-dialog').close();
 
@@ -455,7 +635,10 @@ function render() {
         b.className = 'card small ' + c.type;
         b.dataset.cardId = c.id;
         b.innerHTML = cardHTML(c);
-        b.onclick = () => { if (s.pending.cur === myId) socket.emit(s.pending.type === 'store' ? 'pickStore' : 'drawChoice', { cardId: c.id }); };
+        const event = { store: 'pickStore', draw: 'drawChoice', check: 'chooseCheck' }[s.pending.type];
+        b.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit}`);
+        b.disabled = s.pending.cur !== myId;
+        b.onclick = () => socket.emit(event, { cardId: c.id });
         store.appendChild(b);
     });
 
@@ -493,10 +676,10 @@ function render() {
     }
 
     const canSid = !!mc && mc.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 && !s.winner &&
-        (myTurn || (d && d.cur === myId && d.type !== 'store' && d.type !== 'draw'));
+        (myTurn || (d && d.cur === myId && d.type !== 'store' && d.type !== 'draw' && d.type !== 'check'));
     if (!canSid) sidPick = null;
     $('sid-btn').hidden = !canSid;
-    $('sid-btn').textContent = sidPick ? 'Отмена' : 'Способность: 2 карты → ❤️';
+    $('sid-btn').textContent = sidPick ? 'Отмена' : 'Лечение за 2 карты';
 
     const hand = $('hand');
     hand.replaceChildren();

@@ -5,6 +5,7 @@ function playBot(game, id) {
     const hand = view.me.hand;
     const pending = view.pending;
     if (pending) {
+        if (pending.type === 'check') return game.autoCheck();
         if (pending.type === 'store') return game.pickStore(id, pending.cards[0].id);
         if (pending.type === 'draw') return game.drawChoice(id, {mode: 'deck', cardId: pending.cards?.[0]?.id});
         return game.respond(id, hand.find(c => c.key === pending.need)?.id || null);

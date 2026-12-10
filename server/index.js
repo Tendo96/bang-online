@@ -36,16 +36,25 @@ function roomInfo(r) {
         members: r.members.map(m => ({ id: m.id, name: m.name, bot: !!m.bot, online: !!m.bot || online(m.id) }))
     };
 }
+function sendState(r, pid) {
+    const autopilot = r.offlineDeadline
+        ? { playerId: r.waitingFor, remainingMs: Math.max(0, r.offlineDeadline - Date.now()) }
+        : null;
+    emitTo(pid, 'state', { ...r.game.viewFor(pid), autopilot });
+}
+
 function sendTo(r, pid) {
     emitTo(pid, 'room', roomInfo(r));
-    if (r.game && r.game.byId(pid)) emitTo(pid, 'state', r.game.viewFor(pid));
+    if (r.game && r.game.byId(pid)) sendState(r, pid);
 }
 const sendRoom = r => r.members.forEach(m => sendTo(r, m.id));
 function sendStates(r) {
     const flights = r.game.cardFlights.splice(0);
+    const effects = r.game.cardEffects.splice(0);
     for (const player of r.game.players) {
         if (flights.length) emitTo(player.id, 'cardFlights', flights);
-        emitTo(player.id, 'state', r.game.viewFor(player.id));
+        if (effects.length) emitTo(player.id, 'cardEffects', effects);
+        sendState(r, player.id);
     }
 }
 
@@ -64,14 +73,16 @@ function schedule(r) {
     clearTimeout(r.timer);
     r.timer = null;
     r.waitingFor = waitingFor;
+    r.offlineDeadline = null;
     if (!waitingFor) return;
     const isBot = r.members.some(m => m.id === waitingFor && m.bot);
+    if (!isBot) r.offlineDeadline = Date.now() + BOT_DELAY;
     r.timer = setTimeout(() => {
         r.timer = null;
         if (r.game !== g || g.winner || online(waitingFor)) return;
         try { if (isBot) playBot(g, waitingFor); else autoStep(g); } catch (e) { console.error(e); }
-        sendStates(r);
         schedule(r);
+        sendStates(r);
     }, isBot ? 700 : BOT_DELAY);
 }
 
@@ -91,7 +102,7 @@ io.on('connection', socket => {
         s0.sid = socket.id; s0.connected = true;
         socket.emit('session', { pid: s0.pid, name: s0.name });
         const r = rooms.get(s0.room);
-        if (r) { sendRoom(r); schedule(r); } else s0.room = null;
+        if (r) { schedule(r); sendRoom(r); } else s0.room = null;
     } else socket.emit('noSession');
 
     socket.on('setName', name => {
@@ -153,7 +164,7 @@ io.on('connection', socket => {
         r.members = list;
         r.game = new Game(list);
         r.game.id = crypto.randomUUID();
-        sendRoom(r); schedule(r);
+        schedule(r); sendRoom(r);
     });
 
     function finishGame(r) {
@@ -183,13 +194,14 @@ io.on('connection', socket => {
             res = fn(r.game, s.pid, data && typeof data === 'object' ? data : {});
             if (res && !res.ok) err(res.err);
         } catch (e) { console.error(e); err('Ошибка сервера'); }
-        sendStates(r); schedule(r);
+        schedule(r); sendStates(r);
     };
     socket.on('playCard',    act((g, id, d) => g.play(id, d.cardId, d.targetId, d.pick)));
     socket.on('respond',     act((g, id, d) => g.respond(id, d.cardId || null)));
     socket.on('pickStore',   act((g, id, d) => g.pickStore(id, d.cardId)));
     socket.on('endTurn',     act((g, id) => g.endTurn(id)));
     socket.on('discardCard', act((g, id, d) => g.discardCard(id, d.cardId)));
+    socket.on('chooseCheck', act((g, id, d) => g.chooseCheck(id, d.cardId)));
     socket.on('drawChoice',  act((g, id, d) => g.drawChoice(id, d)));
     socket.on('ability',     act((g, id, d) => g.ability(id, d.ids)));
 
@@ -198,7 +210,7 @@ io.on('connection', socket => {
         if (!s) return;
         s.connected = false; s.lastSeen = Date.now();
         const r = rooms.get(s.room);
-        if (r) { sendRoom(r); schedule(r); }
+        if (r) { schedule(r); sendRoom(r); }
     });
 });
 
