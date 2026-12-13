@@ -24,9 +24,9 @@ body:has(.screen:not([hidden])) {
     letter-spacing: -.055em; text-shadow: none;
 }
 .arrival-art {
-    align-self: stretch; min-height: 230px;
-    background: center / contain no-repeat url("cards/stagecoach.jpg");
-    mix-blend-mode: multiply;
+    aspect-ratio: 3 / 2;
+    border: 1px solid #98754e;
+    background: #252831 center / cover no-repeat url("saloon-cover.jpg");
 }
 .saloon .screen {
     width: 100%; max-width: none; padding: 0; margin: 0; text-align: left;
@@ -48,6 +48,10 @@ body:has(.screen:not([hidden])) {
 .off { font-size: .85em; font-weight: 400; }
 @media (max-width: 620px) {
     .saloon { grid-template-columns: minmax(0,1fr); gap: 16px; }
-    .arrival-art { height: clamp(80px, 24vw, 145px); min-height: 0; }
+    .arrival-art {
+        aspect-ratio: 2 / 1;
+        max-height: 220px;
+        background-position: center 55%;
+    }
     .saloon:has(#lobby:not([hidden])) .arrival-art { display: none; }
 }

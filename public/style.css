@@ -381,8 +381,9 @@ button.role-help { min-height: 32px; border: 0; background: transparent; padding
 .seat .target-tag {
     grid-column: 1 / -1; display: block; justify-self: center; width: fit-content;
     margin: 4px auto 0; padding: 2px 8px; border-radius: 2px;
-    background: #762f23; color: #fff3da; font-size: .79rem; font-weight: bold;
+    background: #762f23; color: #fff3da; font-size: .79rem; font-weight: bold; line-height: 1.15;
 }
+.seat .target-tag.is-unavailable { background: #e4d3b6; color: #4b3b2e; border: 1px solid #96805f; }
 #log .log-player { color: #fff1d2; }
 #log .log-card { color: #f1c778; font-weight: 700; }
 #log .log-turn { color: #e4b96e; padding-top: 6px; margin-top: 5px; border-top: 1px solid #88683e; }
@@ -425,6 +426,14 @@ button.role-help { min-height: 32px; border: 0; background: transparent; padding
     }
     .seat .equipment { flex: 0 0 27px; height: 27px; padding: 1px; }
     .seat .target-tag, .seat .out-stamp { font-size: .65rem; padding-inline: 3px; }
+    #play-dock:has(.aiming-shot) #hand-wrap,
+    #play-dock:has(.aiming-shot) #recent-event,
+    #play-dock:has(.aiming-shot) .actions { display: none; }
+    #play-dock #targets.aiming-shot {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 28svh; overflow-y: auto;
+    }
+    #targets.aiming-shot button { padding: 5px 8px; font-size: .85rem; }
+    #targets.aiming-shot .ghost { grid-column: 1 / -1; }
     .table-layout .board-piles {
         display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 3px; width: 100%; max-width: 140px; min-width: 0; margin: 0; padding: 5px 2px;
@@ -434,6 +443,12 @@ button.role-help { min-height: 32px; border: 0; background: transparent; padding
     .deck-back b { font-size: .8rem; padding: 2px 3px; }
     #discard-top { width: 100%; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     #play-dock #prompt { line-height: 1.2; }
+}
+@media (max-width: 480px) {
+    #game:has(.aiming-shot) .seat:has(.target-tag) { display: flex; flex-direction: column; }
+    #game:has(.aiming-shot) .seat .target-tag { order: -1; margin: 0 auto 3px; }
+    #targets.aiming-shot button:not(.ghost) { display: none; }
+    #play-dock:has(.aiming-shot) #prompt { font-size: .92rem; }
 }
 @media (max-width: 1099px) {
     #recent-event:not([hidden]) {

@@ -290,7 +290,9 @@ function cardAction(card) {
     if (S.phase === 'discard') return 'discard';
     if (S.phase !== 'play' || card.key === 'MISSED') return null;
     if (card.key === 'BEER' && (me.hp >= me.maxHp || S.players.filter(p => p.alive).length <= 2)) return null;
-    if (card.key === 'BANG' && S.bangUsed && me.char.key !== 'WILLY' && !me.table.some(c => c.key === 'VOLCANIC')) return null;
+    if (card.key === 'BANG') {
+        return S.bangUsed && me.char.key !== 'WILLY' && !me.table.some(c => c.key === 'VOLCANIC') ? null : 'target';
+    }
     if (card.type === 'blue' && !card.target && card.action !== 'weapon' && me.table.some(c => c.key === card.key)) return null;
     if (card.target) return S.players.some(player => validTarget(card, player)) ? 'target' : null;
     return 'play';
@@ -323,8 +325,12 @@ function onCard(c) {
         sel = sel?.id === c.id ? null : c;
         pickFor = null;
         render();
-        if (sel) $('targets').querySelector('button')?.focus();
-        else $('hand').querySelectorAll('.card')[S.me.hand.indexOf(c)]?.focus();
+        if (sel) {
+            const choice = sel.key === 'BANG' ? $('roster').querySelector('.seat.target') : $('targets').querySelector('button');
+            (choice ?? $('targets').querySelector('.ghost'))?.focus({ preventScroll: true });
+        } else {
+            $('hand').querySelectorAll('.card')[S.me.hand.indexOf(c)]?.focus();
+        }
         return;
     }
     socket.emit('playCard', { cardId: c.id });
@@ -332,7 +338,7 @@ function onCard(c) {
 
 const nameOf = id => (S.players.find(p => p.id === id) || {}).name || '?';
 
-function promptText() {
+function promptText(targetCount) {
     const s = S, pd = s.pending;
     if (s.winner) return `🏆 Победа: ${s.winner}`;
     const myCharacter = s.players.find(p => p.id === myId).char.name;
@@ -361,7 +367,10 @@ function promptText() {
     if (s.turn !== myId) return `Ходит ${nameOf(s.turn)}`;
     if (s.phase === 'discard') return 'Сбросьте лишние карты: в руке не больше, чем здоровья';
     if (pickFor) return `Что взять у ${pickFor.target.name}?`;
-    if (sel?.key === 'BANG') return `Выберите цель для «На мушке» · дальность ${s.range}`;
+    if (sel?.key === 'BANG') {
+        const prompt = targetCount ? 'Выберите цель для «На мушке»' : 'Все соперники вне дальности';
+        return `${prompt} · дальность ${s.range}`;
+    }
     if (sel?.key === 'PANIC') return 'Выберите цель для «Ловкой руки» · дальность 1';
     if (sel) return `Выберите цель для «${sel.name}»`;
     return 'Ваш ход — играйте карты';
@@ -546,13 +555,24 @@ function renderLog(lines, players) {
 
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
+    const aimedCard = pickFor ? null : sel;
+    const eligible = aimedCard ? s.players.filter(player => validTarget(aimedCard, player)) : [];
+    const shotSelected = aimedCard?.key === 'BANG';
 
     const selfIndex = s.players.findIndex(p => p.id === myId);
     const order = [...s.players.slice(selfIndex), ...s.players.slice(0, selfIndex)];
     const positions = TABLE_SEATS[order.length];
     const neighbors = order[0].alive ? order.slice(1).filter(player => player.alive) : [];
     const seats = order.map((p, index) => {
-        const target = !pickFor && validTarget(sel, p);
+        const target = eligible.includes(p);
+        const outOfRange = shotSelected && p.alive && p.id !== myId && !target;
+        let targetTag = '';
+        if (target) {
+            const label = shotSelected ? 'Можно стрелять' : aimedCard.target === 'dist1' ? 'В радиусе' : 'Можно выбрать';
+            targetTag = `<span class="target-tag">${label}</span>`;
+        } else if (outOfRange) {
+            targetTag = '<span class="target-tag is-unavailable">Вне дальности</span>';
+        }
         const left = p === neighbors[0], right = p === neighbors.at(-1);
         const side = left && right ? 'Слева и справа' : left ? 'Слева' : right ? 'Справа' : '';
         const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
@@ -562,12 +582,12 @@ function render() {
             ${p.role ? roleButton(p.role) : '<div class="role role-hidden">Скрыто</div>'}
             <button type="button" class="chr" aria-label="${esc(p.char.name)}" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
             <div class="hp">${health(p)}</div>
-            <div class="meta">${stat('hand', 'Карт в руке', p.handCount)}${p.dist ? stat('range', 'Дальность', p.dist) : ''}</div>
+            <div class="meta">${stat('hand', 'Карт в руке', p.handCount)}${p.dist ? stat('range', 'Расстояние', p.dist) : ''}</div>
             ${side ? `<span class="seat-side">${side}</span>` : ''}
             </div>
-            ${p.alive ? '' : '<span class="out-stamp">Выбыл</span>'}
-            ${target ? '<span class="target-tag">' + (sel.target === 'range' || sel.target === 'dist1' ? 'В радиусе' : 'Можно выбрать') + '</span>' : ''}
             <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
+            ${p.alive ? '' : '<span class="out-stamp">Выбыл</span>'}
+            ${targetTag}
         </div>`;
     }).join('');
     $('deck-count').textContent = s.deckCount;
@@ -597,7 +617,7 @@ function render() {
         el.onkeydown = e => { if (e.target === el && e.key === 'Enter') onSeat(el.dataset.id); };
     });
 
-    $('prompt').textContent = promptText();
+    $('prompt').textContent = promptText(eligible.length);
     const recent = s.log.findLast(line => !line.startsWith('— Ход игрока '));
     const recentEvent = $('recent-event');
     recentEvent.textContent = recent || '';
@@ -636,14 +656,14 @@ function render() {
 
     const targets = $('targets');
     targets.replaceChildren();
-    const eligible = sel && !pickFor ? s.players.filter(player => validTarget(sel, player)) : [];
-    targets.hidden = eligible.length === 0;
+    targets.hidden = !aimedCard;
+    targets.classList.toggle('aiming-shot', shotSelected);
     for (const player of eligible) {
-        const label = sel.key === 'BANG' ? `${player.name} · расстояние ${player.dist}` : player.name;
+        const label = shotSelected ? `${player.name} · расстояние ${player.dist}` : player.name;
         targets.append(btn(label, () => onSeat(player.id)));
     }
-    if (eligible.length) {
-        const cancel = btn('Отменить выбор', () => onCard(sel));
+    if (aimedCard) {
+        const cancel = btn('Отменить выбор', () => onCard(aimedCard));
         cancel.className = 'ghost';
         targets.append(cancel);
     }
