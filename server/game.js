@@ -595,7 +595,7 @@ class Game {
             phase: this.phase,
             bangUsed: this.bangUsed,
             deckCount: this.deck.length,
-            discardTop: top ? { key: top.key, icon: top.icon, name: top.name, rank: top.rank, suit: top.suit } : null,
+            discardTop: top ? { key: top.key, icon: top.icon, name: top.name, rank: top.rank, suit: top.suit, type: top.type } : null,
             winner: this.winner,
             log: this.logLines,
             pending: pd && {

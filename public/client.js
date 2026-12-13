@@ -329,7 +329,7 @@ function onCard(c) {
             const choice = sel.key === 'BANG' ? $('roster').querySelector('.seat.target') : $('targets').querySelector('button');
             (choice ?? $('targets').querySelector('.ghost'))?.focus({ preventScroll: true });
         } else {
-            $('hand').querySelectorAll('.card')[S.me.hand.indexOf(c)]?.focus();
+            $('hand').querySelectorAll('.card')[S.me.hand.indexOf(c)]?.focus({ preventScroll: true });
         }
         return;
     }
@@ -338,11 +338,30 @@ function onCard(c) {
 
 const nameOf = id => (S.players.find(p => p.id === id) || {}).name || '?';
 
-function promptText(targetCount) {
+function defensePrompt(pending, hand) {
+    const attacker = nameOf(pending.from);
+    const titles = {
+        bang: `${attacker} атакует вас`,
+        gatling: `Шквал огня от ${attacker}`,
+        indians: `Налёт от ${attacker}`,
+        duel: `Дуэль · ${nameOf(pending.from === myId ? pending.target : pending.from)}`,
+    };
+    const cover = pending.need === 'MISSED';
+    const card = cover ? 'За укрытие' : 'На мушке';
+    const count = hand.filter(c => c.key === pending.need).length;
+    const needs = pending.needs ?? 1;
+    let hint = `Сыграйте «${card}»`;
+    if (!count) hint = cover ? 'Нет карты для защиты' : 'В руке нет «На мушке»';
+    else if (needs > 1) hint = `Нужно ${needs} карты «${card}» · в руке ${count}`;
+    return { title: titles[pending.type], hint, canRespond: count > 0 };
+}
+
+function promptText(targetCount, defense) {
     const s = S, pd = s.pending;
     if (s.winner) return `🏆 Победа: ${s.winner}`;
     const myCharacter = s.players.find(p => p.id === myId).char.name;
     if (sidPick) return `${myCharacter}: выберите две карты для сброса`;
+    if (defense) return defense.title;
     if (pd) {
         const mine = pd.cur === myId;
         if (pd.type === 'check') {
@@ -359,10 +378,6 @@ function promptText(targetCount) {
             : `${nameOf(pd.cur)} берёт карты`;
         if (pd.type === 'store') return mine ? 'Выберите карту с ярмарки' : `На ярмарке выбирает ${nameOf(pd.cur)}`;
         if (!mine) return `Ждём ответа: ${nameOf(pd.cur)}`;
-        if (pd.type === 'bang') return `${nameOf(pd.from)} стреляет в вас! Сыграйте «За укрытие» или примите урон`;
-        if (pd.type === 'gatling') return 'Шквал огня! Сыграйте «За укрытие» или примите урон';
-        if (pd.type === 'indians') return 'Налёт! Сбросьте «На мушке» или примите урон';
-        return 'Один на один! Сбросьте «На мушке» или примите урон';
     }
     if (s.turn !== myId) return `Ходит ${nameOf(s.turn)}`;
     if (s.phase === 'discard') return 'Сбросьте лишние карты: в руке не больше, чем здоровья';
@@ -373,7 +388,7 @@ function promptText(targetCount) {
     }
     if (sel?.key === 'PANIC') return 'Выберите цель для «Ловкой руки» · дальность 1';
     if (sel) return `Выберите цель для «${sel.name}»`;
-    return 'Ваш ход — играйте карты';
+    return 'Ваш ход';
 }
 
 const CARD_INFO = {
@@ -477,14 +492,21 @@ $('log-wrap').addEventListener('keydown', event => {
     if (event.key === 'Escape' && $('log-wrap').classList.contains('is-open')) $('close-log').click();
 });
 
-function stat(kind, label, value) {
-    return `<span class="game-stat" role="img" aria-label="${label} ${value}" title="${label} ${value}">
-        <span class="stat-icon stat-${kind}" aria-hidden="true"></span><span aria-hidden="true">${value}</span>
+function health(p) {
+    const hp = Math.max(0, p.hp);
+    const segments = Array.from({ length: p.maxHp }, (_, index) =>
+        `<span class="${index < hp ? 'filled' : ''}"></span>`
+    ).join('');
+    return `<span class="health-meter" role="img" aria-label="Здоровье: ${hp} из ${p.maxHp}">
+        <span class="health-track" aria-hidden="true">${segments}</span>
+        <b aria-hidden="true">${hp}/${p.maxHp}</b>
     </span>`;
 }
 
-function health(p) {
-    return stat('health', 'Здоровье', `${p.hp}/${p.maxHp}`);
+function seatStat(kind, label, value) {
+    return `<span class="seat-stat" role="img" aria-label="${label}: ${value}" title="${label}: ${value}">
+        <span class="stat-icon stat-${kind}" aria-hidden="true"></span><b aria-hidden="true">${value}</b>
+    </span>`;
 }
 
 const charCard = (p, big) => `<div class="ccard ${big ? 'big' : ''}">
@@ -555,6 +577,12 @@ function renderLog(lines, players) {
 
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
+    const mc = s.players.find(p => p.id === myId);
+    const responding = !s.winner && s.pending?.cur === myId && !!s.pending.need;
+    const canSid = mc?.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 &&
+        !s.winner && (myTurn || responding);
+    if (!canSid) sidPick = null;
+    const defense = responding && !sidPick ? defensePrompt(s.pending, s.me.hand) : null;
     const aimedCard = pickFor ? null : sel;
     const eligible = aimedCard ? s.players.filter(player => validTarget(aimedCard, player)) : [];
     const shotSelected = aimedCard?.key === 'BANG';
@@ -562,7 +590,6 @@ function render() {
     const selfIndex = s.players.findIndex(p => p.id === myId);
     const order = [...s.players.slice(selfIndex), ...s.players.slice(0, selfIndex)];
     const positions = TABLE_SEATS[order.length];
-    const neighbors = order[0].alive ? order.slice(1).filter(player => player.alive) : [];
     const seats = order.map((p, index) => {
         const target = eligible.includes(p);
         const outOfRange = shotSelected && p.alive && p.id !== myId && !target;
@@ -573,17 +600,18 @@ function render() {
         } else if (outOfRange) {
             targetTag = '<span class="target-tag is-unavailable">Вне дальности</span>';
         }
-        const left = p === neighbors[0], right = p === neighbors.at(-1);
-        const side = left && right ? 'Слева и справа' : left ? 'Слева' : right ? 'Справа' : '';
         const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
         return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn && p.alive && !s.winner ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
             <div class="seat-profile">
             <div class="nm" title="${esc(p.name)}">${p.id === myId ? `<span class="own-name">${esc(p.name)} (вы)</span><span class="own-short">Вы</span>` : esc(p.name)}</div>
-            ${p.role ? roleButton(p.role) : '<div class="role role-hidden">Скрыто</div>'}
-            <button type="button" class="chr" aria-label="${esc(p.char.name)}" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
+            <button type="button" class="chr" aria-label="${esc(p.char.name)}" title="${esc(p.char.desc)}">${portrait(p.char.key)}</button>
+            <div class="seat-character" title="${esc(p.char.name)}">${esc(p.char.name)}</div>
+            ${p.role ? roleButton(p.role) : ''}
             <div class="hp">${health(p)}</div>
-            <div class="meta">${stat('hand', 'Карт в руке', p.handCount)}${p.dist ? stat('range', 'Расстояние', p.dist) : ''}</div>
-            ${side ? `<span class="seat-side">${side}</span>` : ''}
+            <div class="meta">
+                ${seatStat('hand', 'Карт в руке', p.handCount)}
+                ${p.dist != null ? seatStat('distance', 'Расстояние', p.dist) : ''}
+            </div>
             </div>
             <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
             ${p.alive ? '' : '<span class="out-stamp">Выбыл</span>'}
@@ -591,15 +619,13 @@ function render() {
         </div>`;
     }).join('');
     $('deck-count').textContent = s.deckCount;
-    $('discard-top').textContent = s.discardTop?.name || 'Сброс пуст';
-    const discardArt = $('discard-art');
-    discardArt.hidden = !s.discardTop?.key;
-    if (!discardArt.hidden) discardArt.src = cardArtUrl(s.discardTop);
-    const discardValue = $('discard-value');
-    const { rank, suit } = s.discardTop || {};
-    discardValue.hidden = !rank || !suit;
-    discardValue.textContent = rank && suit ? rank + suit : '';
-    discardValue.classList.toggle('red', suit === '♥' || suit === '♦');
+    const discard = $('discard-face');
+    const top = s.discardTop;
+    discard.disabled = !top;
+    discard.classList.toggle('blue', top?.type === 'blue');
+    discard.setAttribute('aria-label', top ? `Сброс: ${top.name}, ${top.rank}${top.suit}` : 'Сброс пуст');
+    discard.innerHTML = top ? cardHTML(top) : '';
+    discard.onclick = top ? () => openCardDetails(top) : null;
     $('roster').innerHTML = seats;
     seatOutcomes.forEach((_, playerId) => drawSeatOutcome(playerId));
     s.players.forEach(p => { prevHp[p.id] = p.hp; });
@@ -617,13 +643,17 @@ function render() {
         el.onkeydown = e => { if (e.target === el && e.key === 'Enter') onSeat(el.dataset.id); };
     });
 
-    $('prompt').textContent = promptText(eligible.length);
+    $('status').classList.toggle('under-attack', !!defense);
+    $('status').classList.toggle('can-defend', !!defense?.canRespond);
+    $('prompt').textContent = promptText(eligible.length, defense);
+    const defenseHint = $('defense-hint');
+    defenseHint.hidden = !defense;
+    defenseHint.textContent = defense?.hint || '';
     const recent = s.log.findLast(line => !line.startsWith('— Ход игрока '));
     const recentEvent = $('recent-event');
     recentEvent.textContent = recent || '';
     recentEvent.title = recent || '';
-    recentEvent.hidden = !recent;
-    const mc = s.players.find(p => p.id === myId);
+    recentEvent.hidden = !recent || !!defense;
     $('char-info').innerHTML = mc ? charCard(mc) : '';
     document.querySelectorAll('.seat .chr').forEach(el => {
         el.onclick = e => {
@@ -633,7 +663,7 @@ function render() {
         };
     });
     $('end-btn').hidden = !myTurn;
-    $('take-btn').hidden = !(s.pending && s.pending.cur === myId && s.pending.type !== 'store' && s.pending.type !== 'draw' && s.pending.type !== 'check');
+    $('take-btn').hidden = !responding;
     $('again-btn').hidden = !s.winner;
     $('edition-btn').hidden = !s.winner;
     $('finish-btn').hidden = !hostedGame || !!s.winner;
@@ -687,13 +717,11 @@ function render() {
             .forEach(p => pick.appendChild(cardChoiceButton(`У ${p.name}`, 'stat-hand', () => socket.emit('drawChoice', { targetId: p.id }))));
     }
 
-    const canSid = !!mc && mc.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 && !s.winner &&
-        (myTurn || (d && d.cur === myId && d.type !== 'store' && d.type !== 'draw' && d.type !== 'check'));
-    if (!canSid) sidPick = null;
     $('sid-btn').hidden = !canSid;
     $('sid-btn').textContent = sidPick ? 'Отмена' : 'Лечение за 2 карты';
 
     const hand = $('hand');
+    const previousResponse = hand.querySelector('.can-respond')?.closest('.hand-card').dataset.cardId;
     hand.replaceChildren();
     for (const c of s.me.hand) {
         const action = cardAction(c);
@@ -705,6 +733,7 @@ function render() {
         play.className = `card ${c.type}`;
         play.classList.toggle('sel', selected);
         play.classList.toggle('new', !!prevHand && !prevHand.has(c.id));
+        play.classList.toggle('can-respond', action === 'respond');
         play.disabled = !action;
         const label = CARD_ACTION_LABEL[action];
         const effectiveName = c.key === 'MISSED' ? 'За укрытие' : c.key === 'BANG' ? 'На мушке' : c.name;
@@ -728,6 +757,15 @@ function render() {
         info.setAttribute('aria-label', `Описание карты «${c.name}»`);
         item.append(play, info);
         hand.append(item);
+    }
+
+    const firstResponse = hand.querySelector('.can-respond')?.closest('.hand-card');
+    if (firstResponse && firstResponse.dataset.cardId !== previousResponse) {
+        const bounds = hand.getBoundingClientRect();
+        const cardBounds = firstResponse.getBoundingClientRect();
+        if (cardBounds.left < bounds.left || cardBounds.right > bounds.right) {
+            hand.scrollLeft += cardBounds.left - bounds.left - 4;
+        }
     }
 
     prevHand = new Set(s.me.hand.map(c => c.id));

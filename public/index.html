@@ -82,15 +82,15 @@
                 <h2>Картечь</h2>
                 <button id="finish-btn" hidden>Завершить партию</button>
             </header>
-            <div class="table-layout">
+            <div class="table-layout" role="region" aria-label="Места игроков и колода">
                 <div class="board-piles">
                     <div class="pile">
                         <span class="deck-back"><b id="deck-count"></b></span>
-                        <span>Колода</span>
+                        <span class="pile-label">Колода</span>
                     </div>
                     <div class="pile">
-                        <span class="discard-face"><img id="discard-art" alt="" hidden><span id="discard-value" hidden></span></span>
-                        <span id="discard-top"></span>
+                        <button id="discard-face" class="card discard-face" type="button" disabled aria-label="Сброс пуст"></button>
+                        <span class="pile-label">Сброс</span>
                     </div>
                 </div>
                 <div class="roster" id="roster"></div>
@@ -98,19 +98,26 @@
         </section>
         <div id="play-dock">
             <section id="status">
-                <p id="prompt"></p>
-                <p id="recent-event" hidden></p>
+                <div class="turn-line">
+                    <div class="turn-copy">
+                        <div role="status">
+                            <p id="prompt"></p>
+                            <p id="defense-hint" hidden></p>
+                        </div>
+                        <p id="recent-event" hidden></p>
+                    </div>
+                    <div class="actions">
+                        <button id="sid-btn" hidden>Лечение за 2 карты</button>
+                        <button id="take-btn" hidden>Принять урон</button>
+                        <button id="end-btn" hidden>Завершить ход</button>
+                        <button class="ghost" id="edition-btn" hidden>Итоги партии</button>
+                        <button id="again-btn" hidden>Вернуться в салун</button>
+                    </div>
+                </div>
                 <p id="autopilot-countdown" hidden></p>
                 <div id="store" hidden></div>
                 <div id="pick" hidden></div>
                 <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
-                <div class="actions">
-                    <button id="sid-btn" hidden>Лечение за 2 карты</button>
-                    <button id="take-btn" hidden>Принять урон</button>
-                    <button id="end-btn" hidden>Завершить ход</button>
-                    <button class="ghost" id="edition-btn" hidden>Итоги партии</button>
-                    <button id="again-btn" hidden>Вернуться в салун</button>
-                </div>
             </section>
             <section id="hand-wrap">
                 <div class="hand-heading">
