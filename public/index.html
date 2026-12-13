@@ -32,12 +32,6 @@
         </form>
     </dialog>
 
-    <dialog id="sound-settings" aria-labelledby="sound-settings-title">
-        <h2 id="sound-settings-title">Настройки</h2>
-        <label class="sound-option"><input id="sound-option" type="checkbox"> Звуки карт и сигнал хода</label>
-        <form method="dialog"><button autofocus>Готово</button></form>
-    </dialog>
-
     <dialog id="edition" class="edition" aria-labelledby="edition-title">
         <header class="edition-masthead">Вестник Картечи</header>
         <h2 id="edition-title"></h2>
@@ -86,13 +80,8 @@
         <section id="players">
             <header class="board-header">
                 <h2>Картечь</h2>
-                <button id="settings-btn" class="ghost" type="button" aria-haspopup="dialog">Настройки</button>
                 <button id="finish-btn" hidden>Завершить партию</button>
             </header>
-            <nav class="seat-map" aria-labelledby="seat-map-title">
-                <h3 id="seat-map-title">Места по кругу</h3>
-                <ol id="seat-map-list"></ol>
-            </nav>
             <div class="table-layout">
                 <div class="board-piles">
                     <div class="pile">
@@ -110,6 +99,7 @@
         <div id="play-dock">
             <section id="status">
                 <p id="prompt"></p>
+                <p id="recent-event" hidden></p>
                 <p id="autopilot-countdown" hidden></p>
                 <div id="store" hidden></div>
                 <div id="pick" hidden></div>

@@ -29,6 +29,24 @@ function toast(m) {
 }
 function btn(text, fn) { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; return b; }
 
+function cardChoiceButton(label, kind, onClick, card) {
+    const button = btn(label, onClick);
+    button.className = 'card-choice';
+    const icon = document.createElement(card ? 'img' : 'span');
+    icon.setAttribute('aria-hidden', 'true');
+    if (card) {
+        icon.className = 'card-choice-art';
+        icon.src = cardArtUrl(card);
+        icon.alt = '';
+    } else {
+        icon.className = `stat-icon ${kind}`;
+    }
+    const text = document.createElement('span');
+    text.textContent = label;
+    button.replaceChildren(icon, text);
+    return button;
+}
+
 // ---------- вход, меню, лобби ----------
 $('username').value = localStorage.getItem('bangName') || '';
 const login = () => {
@@ -60,20 +78,16 @@ $('sid-btn').onclick = () => { sidPick = sidPick ? null : []; sel = null; pickFo
 $('take-btn').onclick = () => socket.emit('respond', { cardId: null });
 
 const soundButton = $('sound-btn');
-const soundOption = $('sound-option');
 function syncSoundControls() {
     const enabled = tableAudio.enabled;
     soundButton.textContent = enabled ? 'Звук вкл.' : 'Звук выкл.';
     soundButton.setAttribute('aria-pressed', String(enabled));
-    soundOption.checked = enabled;
 }
 function setSound(enabled) {
     tableAudio.setEnabled(enabled);
     syncSoundControls();
 }
 soundButton.onclick = () => setSound(!tableAudio.enabled);
-soundOption.onchange = () => setSound(soundOption.checked);
-$('settings-btn').onclick = () => $('sound-settings').showModal();
 syncSoundControls();
 document.addEventListener('pointerdown', tableAudio.unlock, { passive: true });
 document.addEventListener('keydown', tableAudio.unlock);
@@ -105,7 +119,6 @@ socket.on('room', d => {
         clearTimeout(editionTimer);
         for (const outcome of seatOutcomes.values()) clearTimeout(outcome.timer);
         seatOutcomes.clear();
-        $('sound-settings').close();
         $('edition').close();
         $('role-dialog').close();
         $('card-details').close();
@@ -531,31 +544,6 @@ function renderLog(lines, players) {
     }).join('');
 }
 
-function renderSeatMap(order, s) {
-    const list = $('seat-map-list');
-    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.seatId : null;
-    list.innerHTML = order.map((player, index) => {
-        const name = index === 0 ? 'Вы' : player.name;
-        const turn = player.alive && !s.winner && s.turn === player.id;
-        const label = `Место ${index + 1}. ${name}${player.alive ? '' : '. Выбыл'}${turn ? '. Ходит сейчас' : ''}`;
-        return `<li><button type="button" class="seat-chip${player.alive ? '' : ' is-out'}${turn ? ' is-turn' : ''}"
-            data-seat-id="${esc(player.id)}" aria-label="${esc(label)}" title="${esc(label)}">
-            <b>${index + 1}</b><span>${esc(name)}</span>
-        </button></li>`;
-    }).join('');
-    if (focused) list.querySelector(`[data-seat-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-}
-
-$('seat-map-list').onclick = event => {
-    const chip = event.target.closest('.seat-chip');
-    if (!chip) return;
-    const seat = $('roster').querySelector(`[data-id="${CSS.escape(chip.dataset.seatId)}"]`);
-    seat?.scrollIntoView({
-        block: 'center',
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    });
-};
-
 function render() {
     const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
 
@@ -563,7 +551,6 @@ function render() {
     const order = [...s.players.slice(selfIndex), ...s.players.slice(0, selfIndex)];
     const positions = TABLE_SEATS[order.length];
     const neighbors = order[0].alive ? order.slice(1).filter(player => player.alive) : [];
-    renderSeatMap(order, s);
     const seats = order.map((p, index) => {
         const target = !pickFor && validTarget(sel, p);
         const left = p === neighbors[0], right = p === neighbors.at(-1);
@@ -571,9 +558,9 @@ function render() {
         const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
         return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn && p.alive && !s.winner ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
             <div class="seat-profile">
-            <div class="nm"><span class="seat-number" aria-hidden="true">${index + 1}</span>${esc(p.name)}${p.id === myId ? ' (вы)' : ''}</div>
-            ${p.role ? roleButton(p.role) : '<div class="role">Скрыто</div>'}
-            <button type="button" class="chr" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
+            <div class="nm" title="${esc(p.name)}">${p.id === myId ? `<span class="own-name">${esc(p.name)} (вы)</span><span class="own-short">Вы</span>` : esc(p.name)}</div>
+            ${p.role ? roleButton(p.role) : '<div class="role role-hidden">Скрыто</div>'}
+            <button type="button" class="chr" aria-label="${esc(p.char.name)}" title="${esc(p.char.desc)}">${portrait(p.char.key)}<span>${esc(p.char.name)}</span></button>
             <div class="hp">${health(p)}</div>
             <div class="meta">${stat('hand', 'Карт в руке', p.handCount)}${p.dist ? stat('range', 'Дальность', p.dist) : ''}</div>
             ${side ? `<span class="seat-side">${side}</span>` : ''}
@@ -611,6 +598,11 @@ function render() {
     });
 
     $('prompt').textContent = promptText();
+    const recent = s.log.findLast(line => !line.startsWith('— Ход игрока '));
+    const recentEvent = $('recent-event');
+    recentEvent.textContent = recent || '';
+    recentEvent.title = recent || '';
+    recentEvent.hidden = !recent;
     const mc = s.players.find(p => p.id === myId);
     $('char-info').innerHTML = mc ? charCard(mc) : '';
     document.querySelectorAll('.seat .chr').forEach(el => {
@@ -661,18 +653,18 @@ function render() {
     pick.innerHTML = '';
     if (pickFor) {
         const t = S.players.find(p => p.id === pickFor.target.id);
-        if (t.handCount) pick.appendChild(btn(`🃏 Случайная из руки (${t.handCount})`, () => doPick('hand')));
-        t.table.forEach(c => pick.appendChild(btn(`${c.icon} ${c.name}`, () => doPick(c.id))));
+        if (t.handCount) pick.appendChild(cardChoiceButton(`Случайная из руки (${t.handCount})`, 'stat-hand', () => doPick('hand')));
+        t.table.forEach(c => pick.appendChild(cardChoiceButton(c.name, null, () => doPick(c.id), c)));
         pick.appendChild(btn('Отмена', () => { pickFor = null; sel = null; render(); }));
     }
 
     const d = s.pending;
     if (d && d.type === 'draw' && d.cur === myId && d.kind !== 'KIT') {
         pick.hidden = false; pick.innerHTML = '';
-        pick.appendChild(btn('📚 Из колоды', () => socket.emit('drawChoice', { mode: 'deck' })));
-        if (d.kind === 'PEDRO' && s.discardTop) pick.appendChild(btn(`🗑️ Из сброса: ${s.discardTop.icon} ${s.discardTop.name}`, () => socket.emit('drawChoice', { mode: 'discard' })));
+        pick.appendChild(cardChoiceButton('Из колоды', 'choice-deck', () => socket.emit('drawChoice', { mode: 'deck' })));
+        if (d.kind === 'PEDRO' && s.discardTop) pick.appendChild(cardChoiceButton(`Из сброса · ${s.discardTop.name}`, null, () => socket.emit('drawChoice', { mode: 'discard' }), s.discardTop));
         if (d.kind === 'JESSE') s.players.filter(p => p.alive && p.id !== myId && p.handCount)
-            .forEach(p => pick.appendChild(btn(`🃏 У ${p.name}`, () => socket.emit('drawChoice', { targetId: p.id }))));
+            .forEach(p => pick.appendChild(cardChoiceButton(`У ${p.name}`, 'stat-hand', () => socket.emit('drawChoice', { targetId: p.id }))));
     }
 
     const canSid = !!mc && mc.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 && !s.winner &&

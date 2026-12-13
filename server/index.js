@@ -15,7 +15,8 @@ const io = new Server(server);
 
 const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 7;
-const BOT_DELAY = 15000;        // через сколько мс автопилот ходит за отключившегося
+const BOT_ACTION_DELAY = 2000;
+const OFFLINE_ACTION_DELAY = 15000;
 const TTL = 10 * 60 * 1000;     // сколько хранить отключившегося игрока и пустую комнату
 const ROOM_CODE_COUNT = 10000;
 
@@ -76,14 +77,14 @@ function schedule(r) {
     r.offlineDeadline = null;
     if (!waitingFor) return;
     const isBot = r.members.some(m => m.id === waitingFor && m.bot);
-    if (!isBot) r.offlineDeadline = Date.now() + BOT_DELAY;
+    if (!isBot) r.offlineDeadline = Date.now() + OFFLINE_ACTION_DELAY;
     r.timer = setTimeout(() => {
         r.timer = null;
         if (r.game !== g || g.winner || online(waitingFor)) return;
         try { if (isBot) playBot(g, waitingFor); else autoStep(g); } catch (e) { console.error(e); }
         schedule(r);
         sendStates(r);
-    }, isBot ? 700 : BOT_DELAY);
+    }, isBot ? BOT_ACTION_DELAY : OFFLINE_ACTION_DELAY);
 }
 
 // ---------- соединения ----------

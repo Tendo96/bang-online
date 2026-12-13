@@ -12,6 +12,8 @@ class Game {
         this.logLines = [];
         this.cardFlights = [];
         this.cardEffects = [];
+        this.attacksOnMarshal = new Map();
+        this.marshalHealers = new Set();
         this.pending = null;   // ожидание ответа: bang | gatling | indians | duel | store
         this.phase = 'play';   // play | discard | over
         this.winner = null;
@@ -289,6 +291,15 @@ class Game {
         if (needTarget && (!t || !t.alive || t === p)) return fail('Выберите цель');
         const take = () => {
             p.hand.splice(p.hand.indexOf(c), 1);
+            // Учитываем объявленную атаку до проверки защиты.
+            const direct = (k === 'BANG' || k === 'DUEL') && t.role === 'Маршал';
+            const mass = (k === 'INDIANS' || k === 'GATLING') && p.role !== 'Маршал';
+            if (direct || mass) {
+                const record = this.attacksOnMarshal.get(pid) || { direct: 0, mass: 0 };
+                if (direct) record.direct++;
+                else record.mass++;
+                this.attacksOnMarshal.set(pid, record);
+            }
             this.cardFlights.push({
                 from: pid, to: needTarget ? t.id : null, card: c,
                 zone: c.type === 'blue' ? 'table' : 'discard',
@@ -320,11 +331,14 @@ class Game {
                 this.say(`${p.name} играет «${c.name}» и восстанавливает здоровье 🍺`);
                 break;
 
-            case 'SALOON':
+            case 'SALOON': {
                 take(); this.drop(c);
+                const marshal = this.alive().find(a => a.role === 'Маршал');
+                if (marshal && marshal !== p && marshal.hp < marshal.maxHp) this.marshalHealers.add(pid);
                 this.alive().forEach(a => { a.hp = Math.min(a.maxHp, a.hp + 1); });
                 this.say(`${p.name} играет «${c.name}» — все лечатся`);
                 break;
+            }
 
             case 'STAGECOACH':
             case 'WELLS_FARGO': {
