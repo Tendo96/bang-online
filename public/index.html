@@ -80,7 +80,12 @@
         <section id="players">
             <header class="board-header">
                 <h2>Картечь</h2>
-                <button id="finish-btn" hidden>Завершить партию</button>
+                <div class="board-controls">
+                    <button id="pause-btn" type="button" class="ghost" hidden>Пауза</button>
+                    <button id="finish-btn" type="button" aria-label="Завершить партию" hidden>
+                        <span class="finish-long">Завершить партию</span><span class="finish-short">Завершить</span>
+                    </button>
+                </div>
             </header>
             <div class="table-layout" role="region" aria-label="Места игроков и колода">
                 <div class="board-piles">

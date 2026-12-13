@@ -38,10 +38,10 @@ function roomInfo(r) {
     };
 }
 function sendState(r, pid) {
-    const autopilot = r.offlineDeadline
-        ? { playerId: r.waitingFor, remainingMs: Math.max(0, r.offlineDeadline - Date.now()) }
+    const autopilot = r.actionDeadline != null && !r.members.some(m => m.id === r.waitingFor && m.bot)
+        ? { playerId: r.waitingFor, remainingMs: Math.max(0, r.actionDeadline - Date.now()) }
         : null;
-    emitTo(pid, 'state', { ...r.game.viewFor(pid), autopilot });
+    emitTo(pid, 'state', { ...r.game.viewFor(pid), paused: !!r.paused, autopilot });
 }
 
 function sendTo(r, pid) {
@@ -70,21 +70,38 @@ function schedule(r) {
     const g = r.game;
     const actor = g && !g.winner ? (g.pending?.cur ?? g.cur.id) : null;
     const waitingFor = actor && !online(actor) ? actor : null;
-    if (r.timer && r.waitingFor === waitingFor) return;
-    clearTimeout(r.timer);
-    r.timer = null;
-    r.waitingFor = waitingFor;
-    r.offlineDeadline = null;
-    if (!waitingFor) return;
-    const isBot = r.members.some(m => m.id === waitingFor && m.bot);
-    if (!isBot) r.offlineDeadline = Date.now() + OFFLINE_ACTION_DELAY;
-    r.timer = setTimeout(() => {
+    if (r.waitingFor !== waitingFor) {
+        clearTimeout(r.timer);
         r.timer = null;
-        if (r.game !== g || g.winner || online(waitingFor)) return;
+        r.waitingFor = waitingFor;
+        r.actionDeadline = null;
+        r.actionRemaining = null;
+    }
+    if (!waitingFor) return;
+    if (r.paused) {
+        if (r.timer) {
+            r.actionRemaining = Math.max(0, r.actionDeadline - Date.now());
+            clearTimeout(r.timer);
+            r.timer = null;
+            r.actionDeadline = null;
+        }
+        return;
+    }
+    if (r.timer) return;
+    const isBot = r.members.some(m => m.id === waitingFor && m.bot);
+    const delay = r.actionRemaining ?? (isBot ? BOT_ACTION_DELAY : OFFLINE_ACTION_DELAY);
+    r.actionRemaining = null;
+    r.actionDeadline = Date.now() + delay;
+    const timer = setTimeout(() => {
+        if (r.timer !== timer) return;
+        r.timer = null;
+        r.actionDeadline = null;
+        if (r.game !== g || r.paused || g.winner || online(waitingFor)) return;
         try { if (isBot) playBot(g, waitingFor); else autoStep(g); } catch (e) { console.error(e); }
         schedule(r);
         sendStates(r);
-    }, isBot ? BOT_ACTION_DELAY : OFFLINE_ACTION_DELAY);
+    }, delay);
+    r.timer = timer;
 }
 
 // ---------- соединения ----------
@@ -170,6 +187,7 @@ io.on('connection', socket => {
 
     function finishGame(r) {
         r.game = null;
+        r.paused = false;
         schedule(r);
         sendRoom(r);
     }
@@ -178,6 +196,15 @@ io.on('connection', socket => {
         const s = me(), r = s && rooms.get(s.room);
         if (!r?.game || r.game.winner || r.game.id !== gameId || hostOf(r) !== s.pid) return;
         finishGame(r);
+    });
+
+    socket.on('setGamePaused', data => {
+        const s = me(), r = s && rooms.get(s.room);
+        if (!r?.game || r.game.winner || r.game.id !== data?.gameId || hostOf(r) !== s.pid ||
+            typeof data.paused !== 'boolean' || !!r.paused === data.paused) return;
+        r.paused = data.paused;
+        schedule(r);
+        sendStates(r);
     });
 
     socket.on('backToLobby', () => {
@@ -190,6 +217,7 @@ io.on('connection', socket => {
     const act = fn => data => {
         const s = me(), r = s && rooms.get(s.room);
         if (!r || !r.game) return;
+        if (r.paused) return err('Партия на паузе');
         let res;
         try {
             res = fn(r.game, s.pid, data && typeof data === 'object' ? data : {});

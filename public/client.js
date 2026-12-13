@@ -64,6 +64,9 @@ $('remove-bot').onclick = () => socket.emit('changeBots', -1);
 $('start-btn').onclick = () => socket.emit('requestStartGame');
 $('leave-btn').onclick = () => socket.emit('leaveRoom');
 let hostedGame = null;
+$('pause-btn').onclick = () => {
+    if (hostedGame && S && socket.connected) socket.emit('setGamePaused', { gameId: hostedGame, paused: !S.paused });
+};
 $('finish-btn').onclick = () => {
     if (hostedGame && socket.connected) $('finish-dialog').showModal();
 };
@@ -98,6 +101,7 @@ socket.on('disconnect', () => {
     showAutopilotCountdown(null);
     $('finish-dialog').close();
     $('finish-btn').hidden = true;
+    $('pause-btn').hidden = true;
     toast('Связь потеряна, переподключаемся…');
 });
 socket.on('noSession', () => { myId = null; inGame = false; S = null; show('login'); });
@@ -281,7 +285,7 @@ function validTarget(card, player) {
 
 function cardAction(card) {
     const me = S.players.find(player => player.id === myId);
-    if (S.winner || !me?.alive) return null;
+    if (S.paused || S.winner || !me?.alive) return null;
     if (sidPick) return 'ability';
 
     const pending = S.pending;
@@ -359,6 +363,7 @@ function defensePrompt(pending, hand) {
 function promptText(targetCount, defense) {
     const s = S, pd = s.pending;
     if (s.winner) return `🏆 Победа: ${s.winner}`;
+    if (s.paused) return 'Партия на паузе';
     const myCharacter = s.players.find(p => p.id === myId).char.name;
     if (sidPick) return `${myCharacter}: выберите две карты для сброса`;
     if (defense) return defense.title;
@@ -557,13 +562,24 @@ const TABLE_SEATS = {
     7: ['south', 'southwest', 'west', 'northwest', 'northeast', 'east', 'southeast'],
 };
 
+const TURN_LOG_PREFIX = '— Ход игрока ';
+const isTurnHeading = line => line.startsWith(TURN_LOG_PREFIX) && line.endsWith(' —');
+
 function renderLog(lines, players) {
     const names = [...new Set(players.map(player => player.name))]
         .sort((a, b) => b.length - a.length);
-    const turnPrefix = '— Ход игрока ';
-    $('log').innerHTML = lines.slice().reverse().map(line => {
-        const turn = line.startsWith(turnPrefix);
-        const prefix = turn ? turnPrefix : line.startsWith('💀 ') ? '💀 ' : '';
+    const groups = [];
+    for (const line of lines) {
+        if (isTurnHeading(line)) {
+            groups.push({ player: line.slice(TURN_LOG_PREFIX.length, -2), entries: [] });
+            continue;
+        }
+        if (!groups.length) groups.push({ player: null, entries: [] });
+        groups.at(-1).entries.push(line);
+    }
+
+    const eventHTML = line => {
+        const prefix = line.startsWith('💀 ') ? '💀 ' : '';
         const body = line.slice(prefix.length);
         const name = names.find(player => body.startsWith(player + ' ') || body.startsWith(player + ':'));
         const rest = name ? body.slice(name.length) : body;
@@ -571,19 +587,40 @@ function renderLog(lines, players) {
             index % 2 === 1 ? `<span class="log-card">${esc(part)}</span>` : esc(part)
         ).join('');
         const player = name ? `<strong class="log-player">${esc(name)}</strong>` : '';
-        return `<div class="log-entry${turn ? ' log-turn' : ''}">${esc(prefix)}${player}${highlighted}</div>`;
+        return `<div class="log-entry">${esc(prefix)}${player}${highlighted}</div>`;
+    };
+    $('log').innerHTML = groups.reverse().map(({ player, entries }) => {
+        const heading = player == null ? 'Предыдущие события' : `Ход игрока <strong class="log-player">${esc(player)}</strong>`;
+        return `<section class="log-group"><h4 class="log-turn">${heading}</h4>${entries.map(eventHTML).join('')}</section>`;
     }).join('');
 }
 
+function attackResultText(attack) {
+    if (!attack?.outcomes.length) return '';
+    const labels = { damage: '−1 здоровье', cover: 'Защита', saved: 'Спас эль', eliminated: 'Выбыл' };
+    if (attack.outcomes.length === 1) {
+        const { playerId, kind, from } = attack.outcomes[0];
+        return `${labels[kind]} · ${nameOf(from)} → ${nameOf(playerId)} · «${attack.name}»`;
+    }
+    const counts = { damage: 0, cover: 0, saved: 0, eliminated: 0 };
+    for (const outcome of attack.outcomes) counts[outcome.kind]++;
+    const totals = [
+        ['Урон', counts.damage], ['Защита', counts.cover],
+        ['Спаслись элем', counts.saved], ['Выбыли', counts.eliminated],
+    ].filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
+    return `${totals.join(' · ')} · «${attack.name}» · ${nameOf(attack.from)}`;
+}
+
 function render() {
-    const s = S, myTurn = s.turn === myId && !s.pending && s.phase === 'play';
+    const s = S, myTurn = !s.paused && s.turn === myId && !s.pending && s.phase === 'play';
+    const pending = s.paused ? null : s.pending;
     const mc = s.players.find(p => p.id === myId);
-    const responding = !s.winner && s.pending?.cur === myId && !!s.pending.need;
+    const responding = !s.winner && pending?.cur === myId && !!pending.need;
     const canSid = mc?.char.key === 'SID' && mc.alive && mc.hp < mc.maxHp && s.me.hand.length >= 2 &&
         !s.winner && (myTurn || responding);
     if (!canSid) sidPick = null;
-    const defense = responding && !sidPick ? defensePrompt(s.pending, s.me.hand) : null;
-    const aimedCard = pickFor ? null : sel;
+    const defense = responding && !sidPick ? defensePrompt(pending, s.me.hand) : null;
+    const aimedCard = pickFor || s.paused ? null : sel;
     const eligible = aimedCard ? s.players.filter(player => validTarget(aimedCard, player)) : [];
     const shotSelected = aimedCard?.key === 'BANG';
 
@@ -645,15 +682,18 @@ function render() {
 
     $('status').classList.toggle('under-attack', !!defense);
     $('status').classList.toggle('can-defend', !!defense?.canRespond);
+    $('status').classList.toggle('is-paused', !!s.paused);
     $('prompt').textContent = promptText(eligible.length, defense);
     const defenseHint = $('defense-hint');
     defenseHint.hidden = !defense;
     defenseHint.textContent = defense?.hint || '';
-    const recent = s.log.findLast(line => !line.startsWith('— Ход игрока '));
+    const attackResult = attackResultText(s.lastAttack);
+    const recent = attackResult || s.log.findLast(line => !isTurnHeading(line));
     const recentEvent = $('recent-event');
+    recentEvent.classList.toggle('attack-result', !!attackResult);
     recentEvent.textContent = recent || '';
     recentEvent.title = recent || '';
-    recentEvent.hidden = !recent || !!defense;
+    recentEvent.hidden = !recent || (!attackResult && (!!defense || !!s.paused));
     $('char-info').innerHTML = mc ? charCard(mc) : '';
     document.querySelectorAll('.seat .chr').forEach(el => {
         el.onclick = e => {
@@ -667,19 +707,21 @@ function render() {
     $('again-btn').hidden = !s.winner;
     $('edition-btn').hidden = !s.winner;
     $('finish-btn').hidden = !hostedGame || !!s.winner;
+    $('pause-btn').hidden = !hostedGame || !!s.winner;
+    $('pause-btn').textContent = s.paused ? 'Продолжить' : 'Пауза';
     if (s.winner) $('finish-dialog').close();
 
     const store = $('store');
-    store.hidden = !(s.pending && s.pending.cards);
+    store.hidden = !pending?.cards;
     store.innerHTML = '';
-    if (!store.hidden) s.pending.cards.forEach(c => {
+    if (!store.hidden) pending.cards.forEach(c => {
         const b = document.createElement('button');
         b.className = 'card small ' + c.type;
         b.dataset.cardId = c.id;
         b.innerHTML = cardHTML(c);
-        const event = { store: 'pickStore', draw: 'drawChoice', check: 'chooseCheck' }[s.pending.type];
+        const event = { store: 'pickStore', draw: 'drawChoice', check: 'chooseCheck' }[pending.type];
         b.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit}`);
-        b.disabled = s.pending.cur !== myId;
+        b.disabled = pending.cur !== myId;
         b.onclick = () => socket.emit(event, { cardId: c.id });
         store.appendChild(b);
     });
@@ -699,16 +741,16 @@ function render() {
     }
 
     const pick = $('pick');
-    pick.hidden = !pickFor;
+    pick.hidden = !pickFor || !!s.paused;
     pick.innerHTML = '';
-    if (pickFor) {
+    if (!pick.hidden) {
         const t = S.players.find(p => p.id === pickFor.target.id);
         if (t.handCount) pick.appendChild(cardChoiceButton(`Случайная из руки (${t.handCount})`, 'stat-hand', () => doPick('hand')));
         t.table.forEach(c => pick.appendChild(cardChoiceButton(c.name, null, () => doPick(c.id), c)));
         pick.appendChild(btn('Отмена', () => { pickFor = null; sel = null; render(); }));
     }
 
-    const d = s.pending;
+    const d = pending;
     if (d && d.type === 'draw' && d.cur === myId && d.kind !== 'KIT') {
         pick.hidden = false; pick.innerHTML = '';
         pick.appendChild(cardChoiceButton('Из колоды', 'choice-deck', () => socket.emit('drawChoice', { mode: 'deck' })));

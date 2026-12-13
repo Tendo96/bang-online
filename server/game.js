@@ -1,15 +1,18 @@
 'use strict';
-const { rolesPool, createDeck, shuffle, isExplosion } = require('./gameLogic');
+const { rolesPool, cardTypes, createDeck, shuffle, isExplosion } = require('./gameLogic');
 const { CHARACTERS, CHAR } = require('./characters');
 
 const ok = { ok: true };
 const fail = err => ({ ok: false, err });
+const TURN_LOG_PREFIX = '— Ход игрока ';
+const isTurnHeading = line => line.startsWith(TURN_LOG_PREFIX) && line.endsWith(' —');
 
 class Game {
     constructor(list) {
         this.deck = createDeck();
         this.discard = [];
         this.logLines = [];
+        this.lastAttack = null;
         this.cardFlights = [];
         this.cardEffects = [];
         this.attacksOnMarshal = new Map();
@@ -35,7 +38,19 @@ class Game {
     get cur() { return this.players[this.turn]; }
     byId(id) { return this.players.find(p => p.id === id); }
     alive() { return this.players.filter(p => p.alive); }
-    say(t) { this.logLines.push(t); if (this.logLines.length > 40) this.logLines.shift(); }
+    say(t) {
+        this.logLines.push(t);
+        if (this.logLines.length > 40) {
+            const keepHeading = isTurnHeading(this.logLines[0]) && !isTurnHeading(this.logLines[1]);
+            this.logLines.splice(keepHeading ? 1 : 0, 1);
+        }
+    }
+
+    recordAttack(attack, playerId, kind, from = attack?.from) {
+        if (!attack) return;
+        attack.outcomes.push({ playerId, kind, from });
+        this.lastAttack = attack;
+    }
     has(p, key) { return p.table.some(c => c.key === key); }
     drop(c) { this.discard.push(c); }
 
@@ -141,7 +156,7 @@ class Game {
         const p = this.cur;
         this.bangUsed = false;
         this.phase = 'play';
-        this.say(`— Ход игрока ${p.name} —`);
+        this.say(`${TURN_LOG_PREFIX}${p.name} —`);
 
         const charge = p.table.find(card => card.key === 'DYNAMITE');
         if (!charge) return this.checkPrison(p);
@@ -289,6 +304,7 @@ class Game {
         const needTarget = k === 'BANG' ? 'range' : c.target;
         const t = targetId ? this.byId(targetId) : null;
         if (needTarget && (!t || !t.alive || t === p)) return fail('Выберите цель');
+        const attackSummary = () => ({ name: cardTypes[k].name, from: pid, outcomes: [] });
         const take = () => {
             p.hand.splice(p.hand.indexOf(c), 1);
             // Учитываем объявленную атаку до проверки защиты.
@@ -316,10 +332,14 @@ class Game {
                 take(); this.drop(c); this.bangUsed = true;
                 this.say(`${p.name} играет «${c.name}» против ${t.name}`);
                 const need = p.char === 'SLAB' ? 2 : 1;
+                const attack = attackSummary();
                 this.tryBarrel(t, need, hits => {
                     const left = need - hits;
-                    if (left > 0) this.pending = { type: 'bang', from: p.id, cur: t.id, needs: left };
-                    else this.cardEffects.push({ playerId: t.id, kind: 'cover' });
+                    if (left > 0) this.pending = { type: 'bang', from: p.id, cur: t.id, needs: left, attack };
+                    else {
+                        this.cardEffects.push({ playerId: t.id, kind: 'cover' });
+                        this.recordAttack(attack, t.id, 'cover');
+                    }
                 });
                 break;
             }
@@ -372,14 +392,17 @@ class Game {
             case 'DUEL':
                 take(); this.drop(c);
                 this.say(`${p.name} играет «${c.name}» против ${t.name}`);
-                this.pending = { type: 'duel', from: p.id, target: t.id, cur: t.id };
+                this.pending = { type: 'duel', from: p.id, target: t.id, cur: t.id, attack: attackSummary() };
                 break;
 
             case 'INDIANS':
             case 'GATLING':
                 take(); this.drop(c);
                 this.say(`${p.name} играет «${c.name}»`);
-                this.pending = { type: k === 'INDIANS' ? 'indians' : 'gatling', from: p.id, cur: null, queue: this.others(p).map(x => x.id) };
+                this.pending = {
+                    type: k === 'INDIANS' ? 'indians' : 'gatling', from: p.id, cur: null,
+                    queue: this.others(p).map(x => x.id), attack: attackSummary()
+                };
                 this.nextInQueue();
                 break;
 
@@ -422,6 +445,7 @@ class Game {
                 this.tryBarrel(t, 1, hits => {
                     if (!hits) return;
                     this.cardEffects.push({ playerId: t.id, kind: 'cover' });
+                    this.recordAttack(pd.attack, t.id, 'cover');
                     this.nextInQueue();
                 });
             }
@@ -453,9 +477,11 @@ class Game {
                 if (pd.needs <= 0) {
                     this.pending = null;
                     this.cardEffects.push({ playerId: pid, kind: 'cover' });
+                    this.recordAttack(pd.attack, pid, 'cover');
                 }
             } else {
                 if (pd.type === 'gatling') this.cardEffects.push({ playerId: pid, kind: 'cover' });
+                this.recordAttack(pd.attack, pid, 'cover');
                 this.nextInQueue();
             }
             this.suzy();
@@ -464,7 +490,9 @@ class Game {
 
         const src = pd.type === 'duel' ? this.byId(pd.cur === pd.from ? pd.target : pd.from) : this.byId(pd.from);
         this.say(`${p.name} получает урон −1 ❤️`);
+        const before = p.hp;
         this.damage(p, 1, src);
+        this.recordAttack(pd.attack, pid, !p.alive ? 'eliminated' : p.hp < before ? 'damage' : 'saved', src?.id);
         if (pd.type === 'gatling' || pd.type === 'indians') this.nextInQueue();
         else { this.pending = null; this.afterResolve(); }
         return ok;
@@ -598,6 +626,7 @@ class Game {
             discardTop: top ? { key: top.key, icon: top.icon, name: top.name, rank: top.rank, suit: top.suit, type: top.type } : null,
             winner: this.winner,
             log: this.logLines,
+            lastAttack: this.lastAttack,
             pending: pd && {
                 type: pd.type, kind: pd.kind || null, from: pd.from, cur: pd.cur, target: pd.target || null, need, needs: pd.needs || 1,
                 cards: (pd.type === 'store' || (['draw', 'check'].includes(pd.type) && pd.cur === pid)) ? pd.cards : undefined

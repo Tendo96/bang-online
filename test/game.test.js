@@ -195,4 +195,46 @@ test('Gatling resumes at the next player after Lucky chooses a successful barrel
     assert.equal(game.chooseCheck(lucky.id, 'miss').ok, true);
     assert.equal(game.pending.type, 'gatling');
     assert.equal(game.pending.cur, next.id);
+    assert.deepEqual(game.viewFor(shooter.id).lastAttack.outcomes, [
+        { playerId: lucky.id, kind: 'cover', from: shooter.id }
+    ]);
+    assert.equal(game.respond(next.id, null).ok, true);
+    assert.equal(game.pending.cur, game.others(shooter).at(-1).id);
+    assert.equal(game.respond(game.pending.cur, null).ok, true);
+    assert.deepEqual(game.viewFor(shooter.id).lastAttack.outcomes.map(outcome => outcome.kind),
+        ['cover', 'damage', 'damage']);
+});
+
+test('the last shot result survives a turn change', () => {
+    const game = createGame();
+    const shooter = game.cur;
+    const target = game.nextAlive(shooter);
+    game.players.forEach(p => { p.char = 'SID'; p.table = []; p.hand = []; });
+    game.pending = null;
+    shooter.hand = [{ id: 'shot', key: 'BANG', target: 'range', name: 'На мушке' }];
+    target.hand = [{ id: 'cover', key: 'MISSED', name: 'За укрытие' }];
+    assert.equal(game.play(shooter.id, 'shot', target.id).ok, true);
+    assert.equal(game.lastAttack, null);
+    assert.equal(game.respond(target.id, 'cover').ok, true);
+    const result = {
+        name: 'На мушке', from: shooter.id,
+        outcomes: [{ playerId: target.id, kind: 'cover', from: shooter.id }]
+    };
+    assert.deepEqual(game.viewFor(target.id).lastAttack, result);
+    assert.equal(game.endTurn(shooter.id).ok, true);
+    assert.deepEqual(game.viewFor(shooter.id).lastAttack, result);
+});
+
+test('recent log events retain the header of their oldest remaining turn', () => {
+    const game = createGame();
+    const oldest = game.logLines[0];
+    for (let i = 0; i < 45; i++) game.say(`Event ${i}`);
+    assert.equal(game.logLines.length, 40);
+    assert.equal(game.logLines[0], oldest);
+    assert.equal(game.logLines[1], 'Event 6');
+    const newTurn = '— Ход игрока Next —';
+    game.say(newTurn);
+    for (let i = 0; i < 39; i++) game.say(`New event ${i}`);
+    assert.equal(game.logLines[0], newTurn);
+    assert.equal(game.logLines.at(-1), 'New event 38');
 });
