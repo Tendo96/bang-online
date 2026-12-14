@@ -16,7 +16,6 @@ let pickFor = null;  // {card, target} для «Ловкая рука» и «С�
 let inGame = false;
 let room = null;
 let readyForInput = false;
-let prevHp = {};     // для анимации урона
 let prevHand = null; // для анимации раздачи карт
 const flightEnds = new Map();
 const seatOutcomes = new Map();
@@ -129,7 +128,7 @@ function resetTable() {
     seatOutcomes.clear();
     for (const id of ['edition', 'role-dialog', 'card-details', 'finish-dialog', 'exit-dialog']) $(id).close();
     $('modal').hidden = true;
-    sidPick = null; inGame = false; S = null; sel = null; pickFor = null; prevHp = {}; prevHand = null;
+    sidPick = null; inGame = false; S = null; sel = null; pickFor = null; prevHand = null;
     room = null; hostedGame = null;
 }
 function synced() {
@@ -194,7 +193,7 @@ socket.on('cardFlights', flights => {
     const seat = id => document.querySelector(`.seat[data-id="${CSS.escape(id)}"]`);
     const deck = document.querySelector('.deck-back');
     const discard = document.querySelector('.discard-face');
-    const boardLimit = $('play-dock').getBoundingClientRect().top - 46;
+    const boardLimit = $('players').getBoundingClientRect().bottom - 46;
     const position = (element, scale = 1) => {
         const rect = element.getBoundingClientRect();
         const hand = element === $('hand') || element.closest('#hand');
@@ -216,6 +215,9 @@ socket.on('cardFlights', flights => {
             const end = performance.now() + delay + duration;
             if (from) flightEnds.set(from, end);
             if (to) flightEnds.set(to, end);
+            if (card?.key === 'SALOON') {
+                for (const player of S.players) flightEnds.set(player.id, end);
+            }
         }
         const cardMatch = card ? `[data-card-id="${CSS.escape(card.id)}"]` : null;
         const source = from === 'deck' ? deck
@@ -249,36 +251,63 @@ socket.on('cardFlights', flights => {
     }
 });
 
-function drawSeatOutcome(playerId) {
+function drawSeatOutcome(playerId, animate = false) {
     const seat = $('roster').querySelector(`[data-id="${CSS.escape(playerId)}"]`);
     if (!seat) return;
     seat.querySelector('.seat-outcome')?.remove();
     const outcome = seatOutcomes.get(playerId);
+    seat.removeAttribute('data-effect');
+    const stamp = seat.querySelector('.out-stamp');
+    if (stamp) stamp.style.visibility = outcome?.kind === 'damage' && !outcome.visible ? 'hidden' : '';
     if (!outcome?.visible) return;
+    seat.dataset.effect = outcome.kind;
     const badge = document.createElement('span');
     badge.className = 'seat-outcome ' + outcome.kind;
-    badge.textContent = outcome.kind === 'cover' ? 'За укрытием' : `−${outcome.amount} здоровье`;
-    seat.append(badge);
+    const healing = outcome.kind === 'heal';
+    const cover = outcome.kind === 'cover';
+    badge.textContent = cover ? 'За укрытием' : `${healing ? '+' : '−'}${outcome.amount} ♥`;
+    badge.setAttribute('role', 'status');
+    if (!cover) badge.setAttribute('aria-label', `${healing ? 'Лечение' : 'Урон'}: ${outcome.amount}`);
+    const anchor = cover && seat.querySelector('.meta');
+    (anchor || seat.querySelector('.chr')).append(badge);
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    badge.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 180, easing: 'ease-out' });
+    if (cover) return;
+    if (stamp) {
+        stamp.animate([
+            { opacity: 0, transform: 'rotate(-14deg) scale(1.45)' },
+            { opacity: 1, transform: 'rotate(-5deg) scale(.93)', offset: .75 },
+            { transform: 'rotate(-6deg) scale(1)' },
+        ], { duration: 340, easing: 'ease-out' });
+    }
+    const portrait = seat.querySelector('.portrait');
+    if (healing) {
+        portrait?.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(1.32)' }, { filter: 'brightness(1)' }], 640);
+    } else {
+        portrait?.animate([0, -3, 3, -2, 0].map(x => ({ transform: `translateX(${x}px)` })), 260);
+    }
+}
+
+function scheduleOutcome(effect) {
+    const { playerId } = effect;
+    clearTimeout(seatOutcomes.get(playerId)?.timer);
+    const now = performance.now();
+    const delay = Math.max(0, (flightEnds.get(playerId) || 0) - now);
+    const outcome = { ...effect, visible: false, until: now + delay + 1200 };
+    seatOutcomes.set(playerId, outcome);
+    outcome.timer = setTimeout(() => {
+        outcome.visible = true;
+        drawSeatOutcome(playerId, true);
+        outcome.timer = setTimeout(() => {
+            seatOutcomes.delete(playerId);
+            drawSeatOutcome(playerId);
+        }, 1200);
+    }, delay);
 }
 
 socket.on('cardEffects', effects => {
-    if (!inGame) return;
-    for (const effect of effects) {
-        const { playerId } = effect;
-        clearTimeout(seatOutcomes.get(playerId)?.timer);
-        const now = performance.now();
-        const delay = Math.max(0, (flightEnds.get(playerId) || 0) - now);
-        const outcome = { ...effect, visible: false, until: now + delay + 1200 };
-        seatOutcomes.set(playerId, outcome);
-        outcome.timer = setTimeout(() => {
-            outcome.visible = true;
-            drawSeatOutcome(playerId);
-            outcome.timer = setTimeout(() => {
-                seatOutcomes.delete(playerId);
-                drawSeatOutcome(playerId);
-            }, 1200);
-        }, delay);
-    }
+    if (inGame) effects.forEach(scheduleOutcome);
 });
 
 function showAutopilotCountdown(waiting) {
@@ -307,6 +336,14 @@ socket.on('state', s => {
     if (!room?.inGame || s.gameId !== room.gameId || s.me.id !== myId) return;
     synced();
     const justFinished = s.winner && !S?.winner;
+    if (S && S.gameId === s.gameId) {
+        for (const player of s.players) {
+            const before = S.players.find(p => p.id === player.id);
+            if (before?.alive && player.alive && player.hp > before.hp) {
+                scheduleOutcome({ playerId: player.id, kind: 'heal', amount: player.hp - before.hp });
+            }
+        }
+    }
     if (!s.winner && s.turn === myId && S?.turn !== myId) tableAudio.turn();
     inGame = true; S = s;
     if (sel && (!s.me.hand.some(c => c.id === sel.id) || cardAction(sel) !== 'target')) sel = null;
@@ -487,6 +524,36 @@ function effectiveCardName(card) {
     if (card.key === 'BANG') return 'На мушке';
     if (card.key === 'MISSED') return 'За укрытие';
     return card.name;
+}
+
+// Не перехватываем прокрутку руки. Браузер отменяет указатель при свайпе.
+function bindCardPreview(item, info) {
+    let timer, suppressClick = false;
+    const cancel = () => clearTimeout(timer);
+    item.onpointerdown = event => {
+        cancel();
+        suppressClick = false;
+        if (!event.isPrimary || event.button !== 0 || info.contains(event.target)) return;
+        const { clientX, clientY } = event;
+        item.onpointermove = move => {
+            if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > 9) cancel();
+        };
+        timer = setTimeout(() => {
+            if (!item.isConnected || document.hidden || document.querySelector('dialog[open]')) return;
+            suppressClick = true;
+            info.click();
+        }, 460);
+    };
+    item.onpointerup = item.onpointercancel = item.onpointerleave = cancel;
+    item.oncontextmenu = event => {
+        if (event.pointerType === 'touch') event.preventDefault();
+    };
+    item.addEventListener('click', event => {
+        if (suppressClick && event.detail > 0) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
 }
 
 function openCardDetails(card) {
@@ -700,21 +767,19 @@ function render() {
         } else if (outOfRange) {
             targetTag = '<span class="target-tag is-unavailable">Вне дальности</span>';
         }
-        const hit = prevHp[p.id] !== undefined && p.hp < prevHp[p.id];
-        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn && p.alive && !s.winner ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''} ${hit ? 'hit' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
+        return `<div class="seat ${p.alive ? '' : 'dead'} ${p.id === s.turn && p.alive && !s.winner ? 'turn' : ''} ${p.id === myId ? 'me' : ''} ${target ? 'target' : ''}" style="--position: ${positions[index]}" data-id="${esc(p.id)}" ${target ? 'tabindex="0"' : ''}>
             <div class="seat-profile">
             <div class="nm" title="${esc(p.name)}">${p.id === myId ? `<span class="own-name">${esc(p.name)} (вы)</span><span class="own-short">Вы</span>` : esc(p.name)}</div>
             <button type="button" class="chr" aria-label="${esc(p.char.name)}" title="${esc(p.char.desc)}">${portrait(p.char.key)}</button>
             <div class="seat-character" title="${esc(p.char.name)}">${esc(p.char.name)}</div>
             ${p.role ? roleButton(p.role) : ''}
             <div class="hp">${health(p)}</div>
-            <div class="meta">
+            ${p.alive ? `<div class="meta">
                 ${seatStat('hand', 'Карт в руке', p.handCount)}
                 ${p.dist != null ? seatStat('distance', 'Расстояние', p.dist) : ''}
-            </div>
+            </div>` : '<span class="out-stamp">Выбыл</span>'}
             </div>
             <div class="tbl">${p.table.map(c => `<button type="button" class="equipment" data-card="${esc(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}"><img src="${esc(cardArtUrl(c))}" alt=""></button>`).join('')}</div>
-            ${p.alive ? '' : '<span class="out-stamp">Выбыл</span>'}
             ${targetTag}
         </div>`;
     }).join('');
@@ -728,7 +793,6 @@ function render() {
     discard.onclick = top ? () => openCardDetails(top) : null;
     $('roster').innerHTML = seats;
     seatOutcomes.forEach((_, playerId) => drawSeatOutcome(playerId));
-    s.players.forEach(p => { prevHp[p.id] = p.hp; });
     document.querySelectorAll('.seat').forEach(el => {
         el.onclick = event => {
             if (showRole(event)) return;
@@ -795,12 +859,9 @@ function render() {
     targets.replaceChildren();
     targets.hidden = !aimedCard;
     targets.classList.toggle('aiming-shot', shotSelected);
-    for (const player of eligible) {
-        const label = shotSelected ? `${player.name} · расстояние ${player.dist}` : player.name;
-        targets.append(btn(label, () => onSeat(player.id)));
-    }
     if (aimedCard) {
-        const cancel = btn('Отменить выбор', () => onCard(aimedCard));
+        const cancel = btn('Отмена', () => onCard(aimedCard));
+        cancel.setAttribute('aria-label', 'Отменить выбор карты');
         cancel.className = 'ghost';
         targets.append(cancel);
     }
@@ -853,6 +914,7 @@ function render() {
             const rule = play.querySelector('.rule');
             rule.classList.add('alternate');
             rule.textContent = `${label}${alternate}`;
+            rule.dataset.short = alternate ? `Как «${effectiveName}»` : label;
         }
         play.onclick = () => onCard(c);
 
@@ -863,6 +925,7 @@ function render() {
         info.className = 'card-info';
         info.setAttribute('aria-label', `Описание карты «${c.name}»`);
         item.append(play, info);
+        bindCardPreview(item, info);
         hand.append(item);
     }
 
@@ -872,6 +935,9 @@ function render() {
         const cardBounds = firstResponse.getBoundingClientRect();
         if (cardBounds.left < bounds.left || cardBounds.right > bounds.right) {
             hand.scrollLeft += cardBounds.left - bounds.left - 4;
+        }
+        if (cardBounds.top < bounds.top || cardBounds.bottom > bounds.bottom) {
+            hand.scrollTop += cardBounds.top - bounds.top - 4;
         }
     }
 

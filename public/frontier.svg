@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 144" fill="#edbc74">
+  <defs>
+    <path id="cactus" d="M0 0v-24q-12 0-12-11v-13q3-5 5 0v12q0 6 7 6v-36q4-7 8 0v27q8 0 8-7v-11q3-5 5 0v13q0 10-13 11V0z"/>
+    <path id="star" d="m0-7 2 5 6 .5-5 4 2 6-5-4-5 4 2-6-5-4 6-.5z"/>
+    <clipPath id="sky"><circle cx="151" cy="68" r="44"/></clipPath>
+  </defs>
+  <g fill="none" stroke="#edbc74">
+    <path d="M80 53a77 77 0 0 1 142 0M97 34a74 74 0 0 1 108 0M13 117h274M46 121h208"/>
+    <path d="M150 14v6m-28 1 3 6m-25 12 5 4m73-22-3 6m25 12-5 4"/>
+    <path d="M147 19q-9-10-17-7m17 7q5-9 12-9M175 38q6-7 12-6m-12 6q-5-6-10-5" stroke-width="2"/>
+  </g>
+  <g clip-path="url(#sky)">
+    <path d="M100 26h100v18H100zm0 20h100v8H100zm0 10h100v6H100zm0 8h100v5H100zm0 8h100v3H100zm0 6h100v2H100z"/>
+  </g>
+  <path d="m6 112 31-9 17-11 13-21 7-1 3-19 4-2 2-11 12 1 3 17 4 2 3 17 8 5 10 13 17 6 14 2 10-6 10-13 13-5 4-15 6-2 2-14 16 1 3 13 7 5 2 15 13 12 21 11 34 9H6z"/>
+  <use href="#cactus" transform="translate(38 107) scale(.8)"/>
+  <use href="#cactus" transform="translate(251 104) scale(.57)"/>
+  <path fill="#573421" d="m76 84 7-33-2 23zm13-40 4 23-5 21zm6 27 9 23 14 9-17-7zm108-20-6 28-15 13 19-12zm10 7-3 25-8 9 12-9zm-165 52 56-6-12 4zm101-2 46-9-10 5 65 5z"/>
+  <use href="#star" x="150" y="133"/>
+  <path d="M66 132h68v2zm168 0h-68v2z"/>
+</svg>

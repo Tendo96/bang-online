@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320">
+  <filter id="oak" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency=".009 .29" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+    <feComponentTransfer><feFuncA type="linear" slope=".54"/></feComponentTransfer>
+  </filter>
+  <path filter="url(#oak)" d="M0 0h640v320H0z"/>
+</svg>
