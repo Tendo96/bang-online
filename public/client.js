@@ -14,6 +14,8 @@ let S = null;        // последнее состояние игры
 let sel = null;      // выбранная карта, которой нужна цель
 let pickFor = null;  // {card, target} для «Ловкая рука» и «Скандал»
 let inGame = false;
+let room = null;
+let readyForInput = false;
 let prevHp = {};     // для анимации урона
 let prevHand = null; // для анимации раздачи карт
 const flightEnds = new Map();
@@ -48,37 +50,58 @@ function cardChoiceButton(label, kind, onClick, card) {
 }
 
 // ---------- вход, меню, лобби ----------
+function send(event, data) {
+    if (socket.connected && readyForInput) socket.emit(event, data);
+}
+function move(event, data = {}) {
+    if (S && !S.paused && !S.winner) send(event, { ...data, gameId: S.gameId, revision: S.revision });
+}
 $('username').value = localStorage.getItem('bangName') || '';
 const login = () => {
     const n = $('username').value.trim();
-    if (n) { localStorage.setItem('bangName', n); socket.emit('setName', n); }
+    if (n) { localStorage.setItem('bangName', n); send('setName', n); }
 };
 $('join-btn').onclick = login;
 $('username').onkeydown = e => { if (e.key === 'Enter') login(); };
-$('create-btn').onclick = () => socket.emit('createRoom');
-const enter = () => socket.emit('joinRoom', $('code-input').value);
+$('create-btn').onclick = () => send('createRoom');
+const enter = () => send('joinRoom', $('code-input').value);
 $('enter-btn').onclick = enter;
 $('code-input').onkeydown = e => { if (e.key === 'Enter') enter(); };
-$('add-bot').onclick = () => socket.emit('changeBots', 1);
-$('remove-bot').onclick = () => socket.emit('changeBots', -1);
-$('start-btn').onclick = () => socket.emit('requestStartGame');
-$('leave-btn').onclick = () => socket.emit('leaveRoom');
+$('add-bot').onclick = () => send('changeBots', 1);
+$('remove-bot').onclick = () => send('changeBots', -1);
+$('idle-timer').onchange = () => send('setIdleTimer', $('idle-timer').checked);
+$('start-btn').onclick = () => send('requestStartGame');
+$('leave-btn').onclick = () => send('leaveRoom');
 let hostedGame = null;
 $('pause-btn').onclick = () => {
-    if (hostedGame && S && socket.connected) socket.emit('setGamePaused', { gameId: hostedGame, paused: !S.paused });
+    if (hostedGame && S) send('setGamePaused', { gameId: hostedGame, paused: !S.paused });
 };
 $('finish-btn').onclick = () => {
     if (hostedGame && socket.connected) $('finish-dialog').showModal();
 };
 $('confirm-finish').onclick = () => {
-    if (hostedGame && socket.connected) socket.emit('finishGame', hostedGame);
+    if (hostedGame) send('finishGame', hostedGame);
 };
-$('again-btn').onclick = () => socket.emit('backToLobby');
+function updateExitNote() {
+    const others = room.members.some(m => !m.bot && m.id !== myId);
+    $('exit-note').textContent = !others ? 'Вы последний игрок. Комната закроется.'
+        : S.winner ? 'Вы вернётесь в меню. Остальные смогут посмотреть итоги.'
+        : !S.players.find(p => p.id === myId).alive ? 'Вы уже выбыли. Остальные продолжат партию.'
+        : 'Ваше место займёт бот. Карты, здоровье и роль сохранятся. Вернуться в эту партию уже не получится.';
+}
+$('exit-btn').onclick = () => {
+    if (!S || !room || !readyForInput) return;
+    updateExitNote();
+    $('exit-dialog').showModal();
+};
+$('confirm-exit').onclick = () => send('leaveGame', S?.gameId);
+$('resume-btn').onclick = () => send('resumeControl', S?.gameId);
+$('again-btn').onclick = () => send('backToLobby', S?.gameId);
 $('edition-again').onclick = $('again-btn').onclick;
 $('edition-btn').onclick = () => showEdition(S);
-$('end-btn').onclick = () => socket.emit('endTurn');
+$('end-btn').onclick = () => move('endTurn');
 $('sid-btn').onclick = () => { sidPick = sidPick ? null : []; sel = null; pickFor = null; render(); };
-$('take-btn').onclick = () => socket.emit('respond', { cardId: null });
+$('take-btn').onclick = () => move('respond', { cardId: null });
 
 const soundButton = $('sound-btn');
 function syncSoundControls() {
@@ -96,46 +119,65 @@ document.addEventListener('pointerdown', tableAudio.unlock, { passive: true });
 document.addEventListener('keydown', tableAudio.unlock);
 
 socket.on('errorMsg', toast);
-socket.on('disconnect', () => {
-    hostedGame = null;
+function resetTable() {
+    document.querySelectorAll('.card-flight').forEach(card => card.remove());
+    toggleEventLog(false);
     showAutopilotCountdown(null);
-    $('finish-dialog').close();
-    $('finish-btn').hidden = true;
-    $('pause-btn').hidden = true;
-    toast('Связь потеряна, переподключаемся…');
+    flightEnds.clear();
+    clearTimeout(editionTimer);
+    for (const outcome of seatOutcomes.values()) clearTimeout(outcome.timer);
+    seatOutcomes.clear();
+    for (const id of ['edition', 'role-dialog', 'card-details', 'finish-dialog', 'exit-dialog']) $(id).close();
+    $('modal').hidden = true;
+    sidPick = null; inGame = false; S = null; sel = null; pickFor = null; prevHp = {}; prevHand = null;
+    room = null; hostedGame = null;
+}
+function synced() {
+    readyForInput = true;
+    $('connection-dialog').close();
+}
+function blockInput(message, retry) {
+    readyForInput = false;
+    resetTable();
+    $('connection-message').textContent = message;
+    $('reconnect-btn').textContent = retry;
+    if (!$('connection-dialog').open) $('connection-dialog').showModal();
+}
+$('connection-dialog').oncancel = event => event.preventDefault();
+$('reconnect-btn').onclick = () => socket.connect();
+socket.on('disconnect', () => blockInput('Связь потеряна. Восстанавливаем соединение…', 'Повторить'));
+socket.on('connect_error', () => blockInput('Не удалось подключиться. Повторяем попытку…', 'Повторить'));
+socket.on('sessionReplaced', () => {
+    socket.disconnect();
+    blockInput('Игра открыта в другой вкладке. Там сейчас управление.', 'Играть здесь');
 });
-socket.on('noSession', () => { myId = null; inGame = false; S = null; show('login'); });
+socket.on('noSession', () => {
+    resetTable();
+    myId = null;
+    show('login');
+    synced();
+});
 socket.on('session', d => {
     myId = d.pid;
     $('hello').textContent = d.name;
-    if (!$('login').hidden) show('menu');
+    if (!d.room) { resetTable(); show('menu'); synced(); }
 });
-socket.on('left', () => { inGame = false; S = null; show('menu'); });
+socket.on('left', () => { resetTable(); show('menu'); synced(); });
 socket.on('room', d => {
+    if (room?.gameId !== d.gameId) resetTable();
+    room = d;
     const nextHostedGame = d.host === myId ? d.gameId : null;
     if (hostedGame !== nextHostedGame) $('finish-dialog').close();
     hostedGame = nextHostedGame;
-    if (!d.inGame) {
-        document.querySelectorAll('.card-flight').forEach(card => card.remove());
-        toggleEventLog(false);
-        showAutopilotCountdown(null);
-        flightEnds.clear();
-        clearTimeout(editionTimer);
-        for (const outcome of seatOutcomes.values()) clearTimeout(outcome.timer);
-        seatOutcomes.clear();
-        $('edition').close();
-        $('role-dialog').close();
-        $('card-details').close();
-        $('modal').hidden = true;
-        sidPick = null;
-    }
     if (d.inGame) return;   // дальше работает событие state
-    inGame = false; S = null; sel = null; pickFor = null; prevHp = {}; prevHand = null;
     show('lobby');
+    synced();
     $('room-code').textContent = d.code;
     $('player-list').innerHTML = d.members
-        .map(m => `<li>${esc(m.name)}${m.online ? '' : ' <span class="off">(нет связи)</span>'}</li>`).join('');
+        .map(m => `<li>${esc(m.name)}${m.id === d.host ? ' · хозяин' : ''}${m.online ? '' : ' <span class="off">(нет связи)</span>'}</li>`).join('');
     const host = d.host === myId, ready = d.members.filter(m => m.online).length;
+    $('idle-timer').checked = d.idleTimer;
+    $('idle-timer').disabled = !host;
     $('bot-controls').hidden = !host;
     $('add-bot').hidden = d.members.length >= d.max;
     $('remove-bot').hidden = !d.members.some(m => m.bot);
@@ -248,8 +290,11 @@ function showAutopilotCountdown(waiting) {
     const update = () => {
         const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
         const name = nameOf(waiting.playerId);
-        notice.textContent = seconds
-            ? `${name} отключился · автопилот через ${seconds} с`
+        const mine = waiting.playerId === myId;
+        notice.hidden = waiting.mode === 'idle' && seconds > 15;
+        const reason = waiting.mode === 'offline' ? `${name} отключился` : mine ? 'Ваше действие' : `Ждём ${name}`;
+        notice.textContent = seconds && waiting.mode !== 'auto'
+            ? `${reason} · автопилот через ${seconds} с`
             : `Автопилот делает ход за ${name}`;
         if (!seconds) clearInterval(autopilotTicker);
     };
@@ -259,6 +304,8 @@ function showAutopilotCountdown(waiting) {
 
 // ---------- игра ----------
 socket.on('state', s => {
+    if (!room?.inGame || s.gameId !== room.gameId || s.me.id !== myId) return;
+    synced();
     const justFinished = s.winner && !S?.winner;
     if (!s.winner && s.turn === myId && S?.turn !== myId) tableAudio.turn();
     inGame = true; S = s;
@@ -306,12 +353,12 @@ function onSeat(id) {
     const p = S.players.find(x => x.id === id);
     if (!sel || cardAction(sel) !== 'target' || !validTarget(sel, p)) return;
     if (sel.key === 'PANIC' || sel.key === 'CAT_BALOU') { pickFor = { card: sel, target: p }; return render(); }
-    socket.emit('playCard', { cardId: sel.id, targetId: id });
+    move('playCard', { cardId: sel.id, targetId: id });
     sel = null;
 }
 
 function doPick(pick) {
-    socket.emit('playCard', { cardId: pickFor.card.id, targetId: pickFor.target.id, pick });
+    move('playCard', { cardId: pickFor.card.id, targetId: pickFor.target.id, pick });
     pickFor = null; sel = null;
 }
 
@@ -320,11 +367,11 @@ function onCard(c) {
     if (!action) return;
     if (action === 'ability') {
         sidPick = sidPick.includes(c.id) ? sidPick.filter(x => x !== c.id) : [...sidPick, c.id];
-        if (sidPick.length === 2) { socket.emit('ability', { ids: sidPick }); sidPick = null; }
+        if (sidPick.length === 2) { move('ability', { ids: sidPick }); sidPick = null; }
         return render();
     }
-    if (action === 'respond') return socket.emit('respond', { cardId: c.id });
-    if (action === 'discard') return socket.emit('discardCard', { cardId: c.id });
+    if (action === 'respond') return move('respond', { cardId: c.id });
+    if (action === 'discard') return move('discardCard', { cardId: c.id });
     if (action === 'target') {
         sel = sel?.id === c.id ? null : c;
         pickFor = null;
@@ -337,7 +384,7 @@ function onCard(c) {
         }
         return;
     }
-    socket.emit('playCard', { cardId: c.id });
+    move('playCard', { cardId: c.id });
 }
 
 const nameOf = id => (S.players.find(p => p.id === id) || {}).name || '?';
@@ -364,6 +411,7 @@ function promptText(targetCount, defense) {
     const s = S, pd = s.pending;
     if (s.winner) return `🏆 Победа: ${s.winner}`;
     if (s.paused) return 'Партия на паузе';
+    if (s.idle) return 'За вас играет автопилот';
     const myCharacter = s.players.find(p => p.id === myId).char.name;
     if (sidPick) return `${myCharacter}: выберите две карты для сброса`;
     if (defense) return defense.title;
@@ -399,8 +447,8 @@ function promptText(targetCount, defense) {
 const CARD_INFO = {
     BANG: 'Выстрел по игроку в пределах дальности. Один раз за ход.',
     MISSED: 'Отменяет выстрел «На мушке» или «Шквал огня».',
-    BEER: 'Восстанавливает 1 ❤️. Не действует, когда осталось двое.',
-    CAT_BALOU: 'Выбранный игрок сбрасывает карту из руки или со стола.',
+    BEER: 'Восстановите 1 единицу здоровья. При смертельном уроне эль используется автоматически, если его хватит для спасения. Не действует, когда осталось двое.',
+    CAT_BALOU: 'Выберите игрока и сбросьте одну из его открытых карт со стола или случайную карту из его руки.',
     PANIC: 'Заберите карту у игрока на расстоянии 1 (из руки или со стола).',
     DUEL: 'По очереди сбрасывайте «На мушке». Кто не смог — теряет ❤️.',
     STAGECOACH: 'Возьмите 2 карты из колоды.',
@@ -435,16 +483,26 @@ function cardArtUrl(card) {
     return 'cards/' + (card.printedKey || card.key).toLowerCase() + '.jpg';
 }
 
+function effectiveCardName(card) {
+    if (card.key === 'BANG') return 'На мушке';
+    if (card.key === 'MISSED') return 'За укрытие';
+    return card.name;
+}
+
 function openCardDetails(card) {
     $('card-details-art').src = cardArtUrl(card);
     $('card-details-name').textContent = `${card.name} · ${card.rank}${card.suit}`;
-    $('card-details-rule').textContent = CARD_INFO[card.key] || '';
+    const printed = card.printedKey || card.key;
+    const rule = CARD_INFO[printed] || '';
+    $('card-details-rule').textContent = printed === card.key
+        ? rule
+        : `${rule} Тэсс Перевёртыш может сыграть эту карту как «${effectiveCardName(card)}».`;
     $('card-details').showModal();
 }
 
 const cardHTML = c => `<div class="sr ${c.suit === '♥' || c.suit === '♦' ? 'red' : ''}">${esc(c.rank)}<br>${c.suit}</div>
     <div class="art"><img src="${esc(cardArtUrl(c))}" alt="" draggable="false"></div><div class="nm">${esc(c.name)}</div>
-    <div class="rule">${esc(CARD_INFO[c.key] || '')}</div>`;
+    <div class="rule">${esc(CARD_INFO[c.printedKey || c.key] || '')}</div>`;
 
 // Карточка персонажа
 const PORTRAITS = {
@@ -598,9 +656,12 @@ function renderLog(lines, players) {
 function attackResultText(attack) {
     if (!attack?.outcomes.length) return '';
     const labels = { damage: '−1 здоровье', cover: 'Защита', saved: 'Спас эль', eliminated: 'Выбыл' };
+    const personal = { damage: 'Вы потеряли 1 ед. здоровья', cover: 'Вы защитились', saved: 'Вас спас эль', eliminated: 'Вы выбыли' };
+    const shortName = id => id === myId ? 'Вы' : nameOf(id);
     if (attack.outcomes.length === 1) {
         const { playerId, kind, from } = attack.outcomes[0];
-        return `${labels[kind]} · ${nameOf(from)} → ${nameOf(playerId)} · «${attack.name}»`;
+        if (playerId === myId) return `${personal[kind]} · «${attack.name}» · ${nameOf(from)}`;
+        return `${labels[kind]} · ${shortName(from)} → ${shortName(playerId)} · «${attack.name}»`;
     }
     const counts = { damage: 0, cover: 0, saved: 0, eliminated: 0 };
     for (const outcome of attack.outcomes) counts[outcome.kind]++;
@@ -608,7 +669,9 @@ function attackResultText(attack) {
         ['Урон', counts.damage], ['Защита', counts.cover],
         ['Спаслись элем', counts.saved], ['Выбыли', counts.eliminated],
     ].filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
-    return `${totals.join(' · ')} · «${attack.name}» · ${nameOf(attack.from)}`;
+    const mine = attack.outcomes.find(outcome => outcome.playerId === myId);
+    if (mine) totals.unshift(personal[mine.kind]);
+    return `${totals.join(' · ')} · «${attack.name}» · ${shortName(attack.from)}`;
 }
 
 function render() {
@@ -703,13 +766,15 @@ function render() {
         };
     });
     $('end-btn').hidden = !myTurn;
+    $('resume-btn').hidden = !s.idle;
     $('take-btn').hidden = !responding;
     $('again-btn').hidden = !s.winner;
     $('edition-btn').hidden = !s.winner;
     $('finish-btn').hidden = !hostedGame || !!s.winner;
     $('pause-btn').hidden = !hostedGame || !!s.winner;
     $('pause-btn').textContent = s.paused ? 'Продолжить' : 'Пауза';
-    if (s.winner) $('finish-dialog').close();
+    if (s.winner) { $('finish-dialog').close(); $('exit-dialog').close(); }
+    else if ($('exit-dialog').open) updateExitNote();
 
     const store = $('store');
     store.hidden = !pending?.cards;
@@ -722,7 +787,7 @@ function render() {
         const event = { store: 'pickStore', draw: 'drawChoice', check: 'chooseCheck' }[pending.type];
         b.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit}`);
         b.disabled = pending.cur !== myId;
-        b.onclick = () => socket.emit(event, { cardId: c.id });
+        b.onclick = () => move(event, { cardId: c.id });
         store.appendChild(b);
     });
 
@@ -753,10 +818,10 @@ function render() {
     const d = pending;
     if (d && d.type === 'draw' && d.cur === myId && d.kind !== 'KIT') {
         pick.hidden = false; pick.innerHTML = '';
-        pick.appendChild(cardChoiceButton('Из колоды', 'choice-deck', () => socket.emit('drawChoice', { mode: 'deck' })));
-        if (d.kind === 'PEDRO' && s.discardTop) pick.appendChild(cardChoiceButton(`Из сброса · ${s.discardTop.name}`, null, () => socket.emit('drawChoice', { mode: 'discard' }), s.discardTop));
+        pick.appendChild(cardChoiceButton('Из колоды', 'choice-deck', () => move('drawChoice', { mode: 'deck' })));
+        if (d.kind === 'PEDRO' && s.discardTop) pick.appendChild(cardChoiceButton(`Из сброса · ${s.discardTop.name}`, null, () => move('drawChoice', { mode: 'discard' }), s.discardTop));
         if (d.kind === 'JESSE') s.players.filter(p => p.alive && p.id !== myId && p.handCount)
-            .forEach(p => pick.appendChild(cardChoiceButton(`У ${p.name}`, 'stat-hand', () => socket.emit('drawChoice', { targetId: p.id }))));
+            .forEach(p => pick.appendChild(cardChoiceButton(`У ${p.name}`, 'stat-hand', () => move('drawChoice', { targetId: p.id }))));
     }
 
     $('sid-btn').hidden = !canSid;
@@ -778,7 +843,7 @@ function render() {
         play.classList.toggle('can-respond', action === 'respond');
         play.disabled = !action;
         const label = CARD_ACTION_LABEL[action];
-        const effectiveName = c.key === 'MISSED' ? 'За укрытие' : c.key === 'BANG' ? 'На мушке' : c.name;
+        const effectiveName = effectiveCardName(c);
         const alternate = effectiveName === c.name ? '' : ` как «${effectiveName}»`;
         const instruction = label ? `${label.toLowerCase()}${alternate}` : 'сейчас недоступна';
         play.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit} — ${instruction}`);

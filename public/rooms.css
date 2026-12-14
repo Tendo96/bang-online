@@ -46,6 +46,8 @@ body:has(.screen:not([hidden])) {
 .room-code { margin: -.2em 0 0; font: bold 2.6rem/1.2 Georgia, serif; letter-spacing: .16em; }
 .screen #player-list li { padding: 6px 0; border-bottom: 1px solid #af9270; font-weight: 700; }
 .off { font-size: .85em; font-weight: 400; }
+.screen .idle-setting { display: flex; align-items: center; gap: 9px; margin: 0; line-height: 1.15; font-size: .94rem; }
+.screen #idle-timer { width: 20px; height: 20px; min-height: 0; flex-shrink: 0; accent-color: var(--rust); }
 @media (max-width: 620px) {
     .saloon { grid-template-columns: minmax(0,1fr); gap: 16px; }
     .arrival-art {

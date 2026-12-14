@@ -11,6 +11,10 @@
 </head>
 <body>
     <div id="toast" hidden></div>
+    <dialog id="connection-dialog" aria-labelledby="connection-message">
+        <p id="connection-message" role="status"></p>
+        <button id="reconnect-btn" type="button">Подключиться</button>
+    </dialog>
     <div id="modal" hidden></div>
     <dialog id="card-details" aria-labelledby="card-details-name" aria-describedby="card-details-rule">
         <img id="card-details-art" alt="">
@@ -29,6 +33,14 @@
         <form method="dialog" class="actions">
             <button autofocus>Продолжить игру</button>
             <button id="confirm-finish">Завершить партию</button>
+        </form>
+    </dialog>
+    <dialog id="exit-dialog" aria-labelledby="exit-question" aria-describedby="exit-note">
+        <h2 id="exit-question">Выйти из партии?</h2>
+        <p id="exit-note"></p>
+        <form method="dialog" class="actions">
+            <button autofocus>Остаться</button>
+            <button id="confirm-exit">Выйти</button>
         </form>
     </dialog>
 
@@ -67,6 +79,7 @@
             <p class="room-code" id="room-code"></p>
             <ul id="player-list" aria-label="Игроки в комнате"></ul>
             <p id="lobby-hint" class="note"></p>
+            <label class="idle-setting"><input type="checkbox" id="idle-timer" checked>Автопилот после минуты бездействия</label>
             <div class="row" id="bot-controls" hidden>
                 <button id="add-bot" class="ghost">Добавить бота</button>
                 <button id="remove-bot" class="ghost">Убрать бота</button>
@@ -82,6 +95,7 @@
                 <h2>Картечь</h2>
                 <div class="board-controls">
                     <button id="pause-btn" type="button" class="ghost" hidden>Пауза</button>
+                    <button id="exit-btn" type="button" class="ghost">Выйти</button>
                     <button id="finish-btn" type="button" aria-label="Завершить партию" hidden>
                         <span class="finish-long">Завершить партию</span><span class="finish-short">Завершить</span>
                     </button>
@@ -112,6 +126,7 @@
                         <p id="recent-event" hidden></p>
                     </div>
                     <div class="actions">
+                        <button id="resume-btn" hidden>Я здесь</button>
                         <button id="sid-btn" hidden>Лечение за 2 карты</button>
                         <button id="take-btn" hidden>Принять урон</button>
                         <button id="end-btn" hidden>Завершить ход</button>

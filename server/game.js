@@ -6,6 +6,9 @@ const ok = { ok: true };
 const fail = err => ({ ok: false, err });
 const TURN_LOG_PREFIX = '— Ход игрока ';
 const isTurnHeading = line => line.startsWith(TURN_LOG_PREFIX) && line.endsWith(' —');
+const playedAs = (card, key) => card.key === key
+    ? `«${card.name}»`
+    : `«${card.name}» как «${cardTypes[key].name}»`;
 
 class Game {
     constructor(list) {
@@ -17,6 +20,7 @@ class Game {
         this.cardEffects = [];
         this.attacksOnMarshal = new Map();
         this.marshalHealers = new Set();
+        this.recentTargets = []; // Только публичные цели, без содержимого рук.
         this.pending = null;   // ожидание ответа: bang | gatling | indians | duel | store
         this.phase = 'play';   // play | discard | over
         this.winner = null;
@@ -228,14 +232,18 @@ class Game {
     damage(p, n, src) {
         const before = p.hp;
         p.hp -= n;
-        // Автоматически пьём пиво, если оно спасает от смерти (пока в игре больше двух)
-        while (p.hp <= 0 && this.alive().length > 2) {
-            const b = p.hand.find(c => c.key === 'BEER');
-            if (!b) break;
-            p.hand.splice(p.hand.indexOf(b), 1);
-            this.drop(b);
-            p.hp++;
-            this.say(`${p.name} выпивает эль и остаётся в игре 🍺`);
+        // Если спастись нельзя, вся рука остаётся для обычного разбора выбытия.
+        if (p.hp <= 0 && this.alive().length > 2) {
+            const needed = 1 - p.hp;
+            const ale = p.hand.filter(c => c.key === 'BEER').slice(0, needed);
+            if (ale.length === needed) {
+                for (const card of ale) {
+                    p.hand.splice(p.hand.indexOf(card), 1);
+                    this.drop(card);
+                }
+                p.hp += needed;
+                this.say(`${p.name} использует карту «Кружка эля»${needed > 1 ? ' ×' + needed : ''} и остаётся в игре`);
+            }
         }
         if (p.hp <= 0) this.kill(p, src);
         else {
@@ -304,9 +312,16 @@ class Game {
         const needTarget = k === 'BANG' ? 'range' : c.target;
         const t = targetId ? this.byId(targetId) : null;
         if (needTarget && (!t || !t.alive || t === p)) return fail('Выберите цель');
-        const attackSummary = () => ({ name: cardTypes[k].name, from: pid, outcomes: [] });
+        const attackSummary = () => {
+            this.lastAttack = null;
+            return { name: cardTypes[k].name, from: pid, outcomes: [] };
+        };
         const take = () => {
             p.hand.splice(p.hand.indexOf(c), 1);
+            if (needTarget) {
+                this.recentTargets.push({ from: pid, to: t.id });
+                if (this.recentTargets.length > 24) this.recentTargets.shift();
+            }
             // Учитываем объявленную атаку до проверки защиты.
             const direct = (k === 'BANG' || k === 'DUEL') && t.role === 'Маршал';
             const mass = (k === 'INDIANS' || k === 'GATLING') && p.role !== 'Маршал';
@@ -330,7 +345,7 @@ class Game {
                 if (this.bangUsed && !this.has(p, 'VOLCANIC') && p.char !== 'WILLY') return fail('Только одна карта «На мушке» за ход');
                 if (this.dist(p, t) > this.range(p)) return fail('Цель вне дальности');
                 take(); this.drop(c); this.bangUsed = true;
-                this.say(`${p.name} играет «${c.name}» против ${t.name}`);
+                this.say(`${p.name} играет ${playedAs(c, k)} против ${t.name}`);
                 const need = p.char === 'SLAB' ? 2 : 1;
                 const attack = attackSummary();
                 this.tryBarrel(t, need, hits => {
@@ -424,7 +439,11 @@ class Game {
             default: // оружие, Мустанг, Прицел, Бочка, Динамит
                 if (c.action === 'weapon') {
                     const old = p.table.find(x => x.action === 'weapon');
-                    if (old) { p.table.splice(p.table.indexOf(old), 1); this.drop(old); }
+                    if (old) {
+                        p.table.splice(p.table.indexOf(old), 1);
+                        this.drop(old);
+                        this.say(`${p.name} сбрасывает со стола «${old.name}»`);
+                    }
                 } else if (this.has(p, c.key)) return fail('Такая карта уже лежит перед вами');
                 take(); p.table.push(c);
                 this.say(`${p.name} выкладывает «${c.name}»`);
@@ -470,7 +489,7 @@ class Game {
             this.drop(c);
             const opponent = pd.from === pid ? pd.target : pd.from;
             this.cardFlights.push({ from: pid, to: opponent, card: c, zone: 'discard' });
-            this.say(`${p.name} отвечает картой «${c.name}»`);
+            this.say(`${p.name} отвечает картой ${playedAs(c, need)}`);
             if (pd.type === 'duel') pd.cur = pd.cur === pd.from ? pd.target : pd.from;
             else if (pd.type === 'bang') {
                 pd.needs = (pd.needs || 1) - 1;
@@ -584,6 +603,7 @@ class Game {
         if (i < 0) return fail('Нет такой карты');
         const [card] = p.hand.splice(i, 1);
         this.drop(card);
+        this.say(`${p.name} сбрасывает «${card.name}» в конце хода`);
         this.cardFlights.push({ from: pid, card, zone: 'discard' });
         this.suzy();
         if (p.hand.length <= p.hp) this.nextTurn();

@@ -143,11 +143,14 @@ body:has(#game:not([hidden])) { overflow: hidden; overscroll-behavior: none; }
     border: 0; border-radius: 50%; color: var(--ink); background: transparent; font-size: 1.25rem;
 }
 .card-info:hover, .card-info:focus-visible { background: #f7e7bd; }
-#card-details, #role-dialog, #finish-dialog {
+#card-details, #role-dialog, #finish-dialog, #exit-dialog, #connection-dialog {
     width: min(360px, calc(100% - 32px)); padding: 20px; border: 2px solid var(--brass);
     border-radius: 10px; background: var(--ivory); color: var(--ink);
 }
-#role-dialog::backdrop, #card-details::backdrop, #finish-dialog::backdrop { background: rgba(0,0,0,.75); }
+dialog::backdrop { background: rgba(0,0,0,.75); }
+#exit-dialog h2 { font-size: 1.3rem; margin-bottom: 8px; }
+#connection-dialog, #exit-dialog { text-align: center; }
+#reconnect-btn, #exit-dialog .actions { margin-top: 16px; }
 #card-details h2 { font-size: 1.25rem; margin: 0; }
 #card-details p { margin: 12px 0 18px; }
 #targets button { min-height: 44px; overflow-wrap: anywhere; }
@@ -631,6 +634,8 @@ button.role-help { min-height: 32px; border: 0; background: transparent; padding
     #open-log, #sound-btn { padding-inline: 5px; font-size: .74rem; }
 }
 @media (max-width: 360px) {
+    .board-header:has(#pause-btn:not([hidden])) h2 { display: none; }
+    .board-header:has(#pause-btn:not([hidden])) .board-controls { margin-inline: auto; }
     #hand-wrap .hand-heading { flex-wrap: nowrap; gap: 4px; }
     #hand-wrap h3 { font-size: .8rem; white-space: nowrap; }
     #open-log, #sound-btn { padding-inline: 4px; font-size: .68rem; }
