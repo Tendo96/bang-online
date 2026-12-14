@@ -32,6 +32,7 @@ class Game {
             const maxHp = chars[i].hp + (roles[i] === 'Маршал' ? 1 : 0);
             return { id: p.id, name: p.name, role: roles[i], char: chars[i].key, hp: maxHp, maxHp, hand: [], table: [], alive: true };
         });
+        this.stats = new Map(list.map(p => [p.id, { damage: 0, healing: 0, cards: 0 }]));
         this.players.forEach(p => p.hand.push(...this.draw(p.hp)));
         this.turn = this.players.findIndex(p => p.role === 'Маршал');
         this.startTurn();
@@ -242,6 +243,8 @@ class Game {
                     this.drop(card);
                 }
                 p.hp += needed;
+                this.stats.get(p.id).cards += needed;
+                this.stats.get(p.id).healing += needed;
                 this.say(`${p.name} использует карту «Кружка эля»${needed > 1 ? ' ×' + needed : ''} и остаётся в игре`);
             }
         }
@@ -259,7 +262,8 @@ class Game {
             }
         }
         const lost = before - p.hp;
-        if (lost > 0) this.cardEffects.push({ playerId: p.id, kind: 'damage', amount: lost });
+        if (src && src !== p) this.stats.get(src.id).damage += lost;
+        if (lost > 0) this.cardEffects.push({ playerId: p.id, kind: 'damage', amount: lost, explosion: !src && n === 3 });
         this.suzy();
     }
 
@@ -317,6 +321,7 @@ class Game {
             return { name: cardTypes[k].name, from: pid, outcomes: [] };
         };
         const take = () => {
+            this.stats.get(pid).cards++;
             p.hand.splice(p.hand.indexOf(c), 1);
             if (needTarget) {
                 this.recentTargets.push({ from: pid, to: t.id });
@@ -363,6 +368,7 @@ class Game {
                 if (this.alive().length <= 2) return fail('«Кружка эля» не действует, когда осталось двое');
                 if (p.hp >= p.maxHp) return fail('Здоровье уже полное');
                 take(); this.drop(c); p.hp++;
+                this.stats.get(pid).healing++;
                 this.say(`${p.name} играет «${c.name}» и восстанавливает здоровье 🍺`);
                 break;
 
@@ -370,7 +376,11 @@ class Game {
                 take(); this.drop(c);
                 const marshal = this.alive().find(a => a.role === 'Маршал');
                 if (marshal && marshal !== p && marshal.hp < marshal.maxHp) this.marshalHealers.add(pid);
-                this.alive().forEach(a => { a.hp = Math.min(a.maxHp, a.hp + 1); });
+                for (const a of this.alive()) {
+                    if (a.hp >= a.maxHp) continue;
+                    a.hp++;
+                    this.stats.get(pid).healing++;
+                }
                 this.say(`${p.name} играет «${c.name}» — все лечатся`);
                 break;
             }
@@ -487,6 +497,7 @@ class Game {
             if (!c || !allowed.includes(c.key)) return fail('Эта карта не подходит');
             p.hand.splice(p.hand.indexOf(c), 1);
             this.drop(c);
+            this.stats.get(pid).cards++;
             const opponent = pd.from === pid ? pd.target : pd.from;
             this.cardFlights.push({ from: pid, to: opponent, card: c, zone: 'discard' });
             this.say(`${p.name} отвечает картой ${playedAs(c, need)}`);
@@ -582,6 +593,7 @@ class Game {
             this.cardFlights.push({ from: pid, card, zone: 'discard' });
         }
         p.hp++;
+        this.stats.get(pid).healing++;
         this.say(`${p.name} сбрасывает 2 карты и лечится ❤️`);
         this.suzy();
         return ok;
@@ -611,6 +623,18 @@ class Game {
     }
 
     // ---------- что видит конкретный игрок ----------
+    results() {
+        if (!this.winner) return null;
+        const roles = { 'Головорезы': ['Головорез'], 'Отступник': ['Отступник'], 'Маршал и Конвойные': ['Маршал', 'Конвойный'] };
+        const rows = this.players.map(p => {
+            const stats = this.stats.get(p.id);
+            return { id: p.id, ...stats, won: roles[this.winner].includes(p.role),
+                score: 2 * (stats.damage + stats.healing) + stats.cards };
+        });
+        const best = Math.max(...rows.filter(r => r.won).map(r => r.score));
+        return rows.map(r => ({ ...r, best: r.won && r.score === best }));
+    }
+
     viewFor(pid) {
         const me = this.byId(pid);
         const pd = this.pending;
@@ -644,7 +668,7 @@ class Game {
             bangUsed: this.bangUsed,
             deckCount: this.deck.length,
             discardTop: top ? { key: top.key, icon: top.icon, name: top.name, rank: top.rank, suit: top.suit, type: top.type } : null,
-            winner: this.winner,
+            winner: this.winner, results: this.results(),
             log: this.logLines,
             lastAttack: this.lastAttack,
             pending: pd && {

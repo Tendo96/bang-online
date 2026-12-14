@@ -21,7 +21,10 @@
         <img id="card-details-art" alt="">
         <h2 id="card-details-name"></h2>
         <p id="card-details-rule"></p>
-        <form method="dialog"><button autofocus>Закрыть</button></form>
+        <form method="dialog" class="details-actions">
+            <button autofocus>Закрыть</button>
+            <button type="button" id="take-store-card" hidden>Забрать карту</button>
+        </form>
     </dialog>
 
     <dialog id="role-dialog" aria-labelledby="role-title" aria-describedby="role-goal">
@@ -45,48 +48,89 @@
         </form>
     </dialog>
 
+    <dialog id="tools" class="edition" aria-labelledby="tools-title">
+        <header class="tools-head"><h2 id="tools-title"></h2><form method="dialog"><button class="edition-more">Закрыть</button></form></header>
+        <div id="tools-body"></div>
+    </dialog>
     <dialog id="edition" class="edition" aria-labelledby="edition-title">
         <header class="edition-masthead">Вестник Картечи</header>
         <h2 id="edition-title"></h2>
         <div id="edition-winners" class="edition-winners"></div>
+        <p id="edition-best"></p>
+        <table class="scoreboard">
+            <thead><tr><th>Игрок и роль</th><th>Урон</th><th>Лечение</th><th>Карты</th></tr></thead>
+            <tbody id="results"></tbody>
+        </table>
+        <details><summary>Как считаются очки</summary>
+            Лучший среди победителей получает звезду. Каждая сыгранная карта, включая ответ, даёт одно очко.
+            За единицу нанесённого урона или лечения начисляется два очка. Общее лечение засчитывается сыгравшему карту.
+        </details>
         <div class="edition-actions">
+            <button type="button" id="rematch">Реванш</button>
             <form method="dialog"><button class="edition-more" autofocus>Посмотреть стол</button></form>
             <button type="button" id="edition-again">Вернуться в салун</button>
         </div>
     </dialog>
 
     <div class="saloon">
-        <header class="masthead"><h1>Картечь</h1></header>
-        <div class="arrival-art" aria-hidden="true"></div>
+        <header class="masthead">
+            <h1>Картечь</h1>
+            <button type="button" class="ghost" data-panel="learn">Как играть</button>
+        </header>
         <main id="login" class="screen">
-            <h2>Вход в салун</h2>
+            <h2>Заходите в салун</h2>
+            <p class="sub">От 4 до 7 игроков · с друзьями или ботами</p>
             <label for="username">Имя за столом</label>
-            <input type="text" id="username" maxlength="16" placeholder="Ваше имя" autocomplete="off">
-            <button id="join-btn">Продолжить</button>
+            <input id="username" type="text" maxlength="16" placeholder="Ваше имя" autocomplete="nickname">
+            <button id="join-btn">Играть гостем</button>
+            <p class="sub">Для игры достаточно имени. Профиль для статистики можно создать позже.</p>
+            <button class="ghost" data-panel="profile">У меня уже есть профиль</button>
         </main>
         <main id="menu" class="screen" hidden>
-            <h2>Выбор стола</h2>
-            <p class="sub">За столом вы — <strong id="hello"></strong></p>
-            <button id="create-btn">Создать комнату</button>
-            <label for="code-input">Присоединиться по коду</label>
+            <div class="identity">
+                <div><small id="identity-type">Гость</small><strong id="hello"></strong></div>
+                <button class="ghost" data-panel="profile">Профиль</button>
+            </div>
+            <h2>Начать игру</h2>
+            <button id="create-btn" class="choice">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M7 12h10"/></svg>
+                <span>Создать комнату<small>Пригласить друзей или добавить ботов</small></span>
+            </button>
+            <button class="choice ghost" data-panel="rooms">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                <span>Найти игру<small>Открытые комнаты со свободными местами</small></span>
+            </button>
+            <label for="code-input">Есть код от друга?</label>
             <div class="row">
                 <input type="text" id="code-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="4 цифры" autocomplete="off">
                 <button id="enter-btn">Войти</button>
             </div>
         </main>
         <main id="lobby" class="screen" hidden>
-            <h2>Ваша комната</h2>
-            <p class="sub">Код для друзей</p>
-            <p class="room-code" id="room-code"></p>
-            <ul id="player-list" aria-label="Игроки в комнате"></ul>
-            <p id="lobby-hint" class="note"></p>
-            <label class="idle-setting"><input type="checkbox" id="idle-timer" checked>Автопилот после минуты бездействия</label>
-            <div class="row" id="bot-controls" hidden>
-                <button id="add-bot" class="ghost">Добавить бота</button>
-                <button id="remove-bot" class="ghost">Убрать бота</button>
+            <div class="room-top">
+                <div><small>Код для друзей</small><h2 class="room-code" id="room-code"></h2></div>
+                <button id="copy-code" class="ghost">Скопировать код</button>
             </div>
-            <button id="start-btn" hidden>Начать игру</button>
-            <button id="leave-btn" class="ghost">Выйти из комнаты</button>
+            <div class="room-grid">
+                <section>
+                    <h2>За столом <span id="seat-count"></span></h2>
+                    <ul id="player-list" aria-label="Игроки в комнате"></ul>
+                    <div class="row" id="bot-controls" hidden>
+                        <button id="add-bot" class="ghost">Добавить бота</button>
+                        <button id="remove-bot" class="ghost">Убрать бота</button>
+                    </div>
+                </section>
+                <section class="room-settings">
+                    <h2>Настройки</h2>
+                    <label class="idle-setting"><input type="checkbox" id="listed"><span>Открытая комната<small>Игроки смогут найти её в поиске</small></span></label>
+                    <label class="idle-setting"><input type="checkbox" id="idle-timer" checked><span>Автопилот<small>После минуты бездействия</small></span></label>
+                    <p id="lobby-hint" class="note"></p>
+                </section>
+            </div>
+            <div class="room-footer">
+                <button id="start-btn" hidden>Начать игру</button>
+                <button id="leave-btn" class="ghost">Выйти из комнаты</button>
+            </div>
         </main>
     </div>
 
@@ -142,7 +186,8 @@
             </section>
             <section id="hand-wrap">
                 <div class="hand-heading">
-                    <h3>Ваши карты</h3>
+                    <button type="button" id="table-tools" data-panel="table">Меню</button>
+                    <span id="clock" hidden></span>
                     <button id="sound-btn" class="ghost" type="button" aria-label="Звук" aria-pressed="false">Звук выкл.</button>
                     <button id="open-log" type="button" class="ghost" aria-controls="log-wrap" aria-expanded="false">Журнал событий</button>
                 </div>
@@ -164,5 +209,6 @@
     <script src="/socket.io/socket.io.js"></script>
     <script src="table-audio.js"></script>
     <script src="client.js"></script>
+    <script src="panels.js"></script>
 </body>
 </html>

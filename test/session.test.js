@@ -19,12 +19,12 @@ function mockConnections(t) {
     delete require.cache[require.resolve('../server/index')];
     require('../server/index');
 
-    function open(id, token) {
+    function open(id, token, key) {
         const handlers = new Map();
         const messages = new Map();
         const socket = {
             id,
-            handshake: { auth: { token } },
+            handshake: { auth: { token, key } },
             on: (event, handler) => handlers.set(event, handler),
             emit: (event, data) => messages.set(event, data),
             receive: (event, data) => handlers.get(event)(data),
@@ -347,4 +347,88 @@ test('a player who has been eliminated can leave without changing the order of l
     assert.equal(host.messages.get('state').players[1].alive, false);
     assert.equal(host.messages.get('state').players[1].role, p.role);
     assert.equal(host.messages.get('state').players[1].name, 'Player 1');
+});
+
+test('open tables require host opt-in and disappear at capacity', t => {
+    const open = mockConnections(t);
+    const host = open('h', '1'.repeat(32)), guest = open('g', '2'.repeat(32));
+    host.receive('setName', 'Host');
+    guest.receive('setName', 'Visitor');
+    host.receive('createRoom');
+    const list = () => { guest.receive('listRooms'); return guest.messages.get('rooms'); };
+    assert.deepEqual(list(), []);
+    host.receive('listRoom', true);
+    assert.equal(list()[0].name, 'Host');
+    host.receive('listRoom', false);
+    assert.deepEqual(list(), []);
+    host.receive('listRoom', true);
+    for (let i = 0; i < 6; i++) host.receive('changeBots', 1);
+    assert.deepEqual(list(), []);
+});
+
+test('rematch needs all humans, accepts a withdrawn vote and resets results', t => {
+    const { host, guest, game, gameId } = table(t, { people: 2 });
+    host.receive('rematch', gameId);
+    assert.equal(host.messages.get('state').rematch, null);
+    game.winner = 'Маршал и Конвойные';
+    host.receive('rematch', gameId);
+    assert.equal(guest.messages.get('state').rematch.votes.length, 1);
+    host.receive('rematch', gameId);
+    assert.equal(guest.messages.get('state').rematch.votes.length, 0);
+    guest.receive('rematch', gameId);
+    host.receive('rematch', gameId);
+    const next = guest.messages.get('state');
+    assert.notEqual(next.gameId, gameId);
+    assert.equal(next.results, null);
+    assert.deepEqual(next.players.map(p => p.id), game.players.map(p => p.id));
+});
+
+test('table phrases are fixed, rate-limited and do not alter the turn', t => {
+    const { host, guest, gameId } = table(t);
+    host.receive('phrase', { gameId, index: 6 });
+    assert.equal(guest.messages.has('phrase'), false);
+    host.receive('phrase', { gameId, index: 0 });
+    host.receive('phrase', { gameId, index: 1 });
+    assert.equal(guest.messages.get('phrase').index, 0);
+    assert.equal(guest.messages.get('state').revision, 0);
+});
+
+test('profile key restores the same player and records a result once across rematch votes', t => {
+    const fs = require('node:fs');
+    const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'kartech-test-'));
+    const prev = process.env.KARTECH_PROFILE_DIR;
+    process.env.KARTECH_PROFILE_DIR = dir;
+    t.after(() => {
+        if (prev === undefined) delete process.env.KARTECH_PROFILE_DIR;
+        else process.env.KARTECH_PROFILE_DIR = prev;
+        for (const file of fs.readdirSync(dir)) fs.unlinkSync(require('node:path').join(dir, file));
+        fs.rmdirSync(dir);
+    });
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const open = mockConnections(t);
+    const view = t.mock.method(Game.prototype, 'viewFor');
+    const guest = open('a', 'a'.repeat(32));
+    guest.receive('setName', 'Ace');
+    guest.receive('createProfile');
+    const key = guest.messages.get('profileCreated');
+    assert.match(key, /^[a-f0-9]{64}$/);
+    const user = open('b', 'b'.repeat(32), key);
+    const other = open('c', 'c'.repeat(32));
+    other.receive('setName', 'Guest');
+    user.receive('createRoom');
+    other.receive('joinRoom', user.messages.get('room').code);
+    user.receive('changeBots', 1);
+    user.receive('changeBots', 1);
+    user.receive('requestStartGame');
+    const g = view.mock.calls.at(-1).this;
+    g.players[0].role = 'Головорез';
+    g.winner = 'Головорезы';
+    user.receive('rematch', g.id);
+    user.receive('rematch', g.id);
+    const saved = require('../server/profiles').login(key);
+    assert.deepEqual(saved.data, { name: 'Ace', wins: 1, losses: 0 });
+    assert.equal(require('../server/profiles').login('wrong'), null);
+    const again = open('d', 'd'.repeat(32), key);
+    assert.equal(again.messages.get('session').pid, user.messages.get('session').pid);
+    assert.equal(again.messages.get('session').profile.wins, 1);
 });

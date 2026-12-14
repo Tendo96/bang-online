@@ -9,6 +9,7 @@ const { autoStep } = require('./autopilot');
 
 const { playBot } = require('./bot');
 
+const profiles = require('./profiles');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
@@ -31,7 +32,7 @@ app.use(express.static(path.join(__dirname, '../public')));
 const online = pid => { const s = byPid.get(pid); return !!(s && s.connected); };
 const emitTo = (pid, ev, data) => { const s = byPid.get(pid); if (s && s.sid) io.to(s.sid).emit(ev, data); };
 const hostOf = r => r.members.find(m => !m.bot && online(m.id))?.id;
-const sessionInfo = s => ({ pid: s.pid, name: s.name, room: s.room });
+const sessionInfo = s => ({ pid: s.pid, name: s.name, room: s.room, profile: s.profile?.data });
 function nextBotName(r) {
     let n = 1;
     while (r.members.some(m => m.name === 'Бот ' + n)) n++;
@@ -41,7 +42,7 @@ function nextBotName(r) {
 function roomInfo(r) {
     return {
         code: r.code, host: hostOf(r), inGame: !!r.game, gameId: r.game?.id ?? null, min: MIN_PLAYERS, max: MAX_PLAYERS,
-        idleTimer: r.idleTimer,
+        idleTimer: r.idleTimer, listed: !!r.listed,
         members: r.members.map(m => ({ id: m.id, name: m.name, bot: !!m.bot, online: !!m.bot || online(m.id) }))
     };
 }
@@ -51,7 +52,9 @@ function sendState(r, pid) {
         ? { playerId: clock.actor, mode: clock.mode, remainingMs: Math.max(0, clock.deadline - Date.now()) }
         : null;
     emitTo(pid, 'state', { ...r.game.viewFor(pid), gameId: r.game.id, revision: r.revision,
-        paused: !!r.paused, autopilot, idle: r.idlePlayers.has(pid) && !r.game.winner });
+        paused: !!r.paused, autopilot,
+        rematch: r.game.winner ? { votes: [...r.votes], total: r.members.filter(m => !m.bot).length,
+            available: r.members.length >= MIN_PLAYERS && r.members.every(m => m.bot || online(m.id)) } : null, idle: r.idlePlayers.has(pid) && !r.game.winner });
 }
 
 function sendTo(r, pid) {
@@ -60,6 +63,17 @@ function sendTo(r, pid) {
 }
 const sendRoom = r => r.members.forEach(m => { if (!m.bot && online(m.id)) sendTo(r, m.id); });
 function sendStates(r) {
+    if (r.game.winner && !r.recorded) {
+        r.recorded = true;
+        for (const result of r.game.results()) {
+            const s = byPid.get(result.id);
+            if (!s?.profile) continue;
+            try {
+                profiles.record(s.profile, result.won);
+                emitTo(s.pid, 'profile', s.profile.data);
+            } catch { emitTo(s.pid, 'errorMsg', 'Не удалось сохранить результат в профиле'); }
+        }
+    }
     const flights = r.game.cardFlights.splice(0);
     const effects = r.game.cardEffects.splice(0);
     for (const player of r.members) {
@@ -71,6 +85,7 @@ function sendStates(r) {
 }
 
 function removeMember(r, pid) {
+    r.votes.delete(pid);
     r.members = r.members.filter(m => m.id !== pid);
     const s = byPid.get(pid); if (s) s.room = null;
     if (!r.members.some(m => !m.bot)) { clearTimeout(r.clock?.timer); rooms.delete(r.code); } else sendRoom(r);
@@ -117,8 +132,11 @@ function schedule(r, newAction = false) {
 
 // ---------- соединения ----------
 io.on('connection', socket => {
-    const token = socket.handshake.auth && socket.handshake.auth.token;
-    if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) return socket.disconnect(true);
+    const auth = socket.handshake.auth || {};
+    const profile = auth.key ? profiles.login(auth.key) : null;
+    if (auth.key && !profile) socket.emit('profileError');
+    const token = profile ? 'profile-' + profile.id : auth.token;
+    if (!profile && (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token))) return socket.disconnect(true);
 
     const me = () => {
         const session = sessions.get(token);
@@ -126,6 +144,12 @@ io.on('connection', socket => {
     };
     const err = m => socket.emit('errorMsg', m);
 
+    if (profile && !sessions.has(token)) {
+        const s = { token, profile, pid: crypto.randomBytes(6).toString('hex'), name: profile.data.name,
+            connected: false, room: null, lastSeen: Date.now() };
+        sessions.set(token, s);
+        byPid.set(s.pid, s);
+    }
     const s0 = sessions.get(token);
     if (s0) {
         if (s0.connected) emitTo(s0.pid, 'sessionReplaced', true);
@@ -149,8 +173,36 @@ io.on('connection', socket => {
         if (!s) {
             s = { token, pid: crypto.randomBytes(6).toString('hex'), name, sid: socket.id, connected: true, room: null, lastSeen: Date.now() };
             sessions.set(token, s); byPid.set(s.pid, s);
-        } else if (!s.room) s.name = name;
+        } else if (!s.room && !s.profile) s.name = name;
         socket.emit('session', sessionInfo(s));
+    });
+
+    socket.on('createProfile', () => {
+        const s = me();
+        if (!s || s.room || s.profile || s.createdProfile) return;
+        try {
+            const key = profiles.create(s.name);
+            s.createdProfile = true;
+            socket.emit('profileCreated', key);
+        } catch { err('Не удалось создать профиль'); }
+    });
+    socket.on('listRooms', () => {
+        if (!me() || me().room) return;
+        socket.emit('rooms', [...rooms.values()].filter(r => r.listed && !r.game && hostOf(r) && r.members.length < MAX_PLAYERS)
+            .map(r => ({ code: r.code, name: byPid.get(hostOf(r)).name, count: r.members.length, max: MAX_PLAYERS })));
+    });
+    socket.on('listRoom', listed => {
+        const s = me(), r = s && rooms.get(s.room);
+        if (!r || r.game || hostOf(r) !== s.pid || typeof listed !== 'boolean') return;
+        r.listed = listed;
+        sendRoom(r);
+    });
+    socket.on('phrase', data => {
+        const s = me(), r = s && rooms.get(s.room);
+        if (!r?.game || r.game.id !== data?.gameId || r.game.winner || !r.game.byId(s.pid)?.alive ||
+            !Number.isInteger(data.index) || data.index < 0 || data.index >= 6 || Date.now() < (s.nextPhrase || 0)) return;
+        s.nextPhrase = Date.now() + 4000;
+        for (const m of r.members) if (!m.bot) emitTo(m.id, 'phrase', { id: s.pid, index: data.index });
     });
 
     socket.on('createRoom', () => {
@@ -159,7 +211,7 @@ io.on('connection', socket => {
         let code;
         do { code = String(crypto.randomInt(ROOM_CODE_COUNT)).padStart(4, '0'); } while (rooms.has(code));
         const r = { code, members: [{ id: s.pid, name: s.name }], game: null, clock: null, idleSince: null,
-            idleTimer: true, idlePlayers: new Set() };
+            idleTimer: true, idlePlayers: new Set(), votes: new Set() };
         rooms.set(code, r); s.room = code;
         sendRoom(r);
     });
@@ -245,10 +297,27 @@ io.on('connection', socket => {
         if (list.length < MIN_PLAYERS) return err(`Для начала партии нужно минимум ${MIN_PLAYERS} участника, включая ботов`);
         r.members.filter(m => !m.bot && !online(m.id)).forEach(m => { const x = byPid.get(m.id); if (x) x.room = null; });
         r.members = list;
-        r.game = new Game(list);
+        startRound(r);
+    });
+
+    function startRound(r) {
+        r.votes.clear();
+        r.recorded = false;
+        r.idlePlayers.clear();
+        r.paused = false;
+        r.game = new Game(r.members);
         r.game.id = crypto.randomUUID();
         r.revision = 0;
-        schedule(r); sendRoom(r);
+        schedule(r, true); sendRoom(r);
+    }
+
+    socket.on('rematch', gameId => {
+        const s = me(), r = s && rooms.get(s.room);
+        if (!r?.game?.winner || r.game.id !== gameId || r.members.length < MIN_PLAYERS) return;
+        if (r.votes.has(s.pid)) r.votes.delete(s.pid);
+        else r.votes.add(s.pid);
+        if (r.members.every(m => m.bot || (online(m.id) && r.votes.has(m.id)))) startRound(r);
+        else sendStates(r);
     });
 
     function finishGame(r) {
@@ -317,7 +386,7 @@ io.on('connection', socket => {
         if (!s) return;
         s.connected = false; s.lastSeen = Date.now();
         const r = rooms.get(s.room);
-        if (r) { schedule(r); sendRoom(r); }
+        if (r) { r.votes.delete(s.pid); schedule(r); sendRoom(r); }
     });
 });
 

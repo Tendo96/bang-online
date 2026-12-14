@@ -4,7 +4,7 @@ const token = localStorage.getItem('bangToken') || (() => {
     localStorage.setItem('bangToken', t);
     return t;
 })();
-const socket = io({ auth: { token } });
+const socket = io({ autoConnect: false, auth: { token, key: localStorage.getItem('kartechKey') } });
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,6 +70,19 @@ $('add-bot').onclick = () => send('changeBots', 1);
 $('remove-bot').onclick = () => send('changeBots', -1);
 $('idle-timer').onchange = () => send('setIdleTimer', $('idle-timer').checked);
 $('start-btn').onclick = () => send('requestStartGame');
+$('copy-code').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText($('room-code').textContent);
+        toast('Код скопирован');
+    } catch {
+        const range = document.createRange();
+        range.selectNodeContents($('room-code'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        toast('Код выделен. Выберите «Копировать»');
+    }
+};
 $('leave-btn').onclick = () => send('leaveRoom');
 let hostedGame = null;
 $('pause-btn').onclick = () => {
@@ -121,6 +134,8 @@ socket.on('errorMsg', toast);
 function resetTable() {
     document.querySelectorAll('.card-flight').forEach(card => card.remove());
     toggleEventLog(false);
+    $('tools').close();
+    tableAudio.atTable(false);
     showAutopilotCountdown(null);
     flightEnds.clear();
     clearTimeout(editionTimer);
@@ -162,6 +177,19 @@ socket.on('session', d => {
     if (!d.room) { resetTable(); show('menu'); synced(); }
 });
 socket.on('left', () => { resetTable(); show('menu'); synced(); });
+function legacyNotice(container) {
+    if (location.port !== '8080' || !['localhost', '127.0.0.1'].includes(location.hostname)) return;
+    const link = document.createElement('a');
+    const url = new URL('/', location.origin);
+    url.port = '8081';
+    link.href = url.href;
+    link.textContent = 'Открыть обновлённый салун на порту 8081';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.style.color = 'inherit';
+    container.append(document.createElement('br'), link);
+}
+
 socket.on('room', d => {
     if (room?.gameId !== d.gameId) resetTable();
     room = d;
@@ -172,9 +200,13 @@ socket.on('room', d => {
     show('lobby');
     synced();
     $('room-code').textContent = d.code;
+    $('seat-count').textContent = d.members.length + ' / ' + d.max;
     $('player-list').innerHTML = d.members
-        .map(m => `<li>${esc(m.name)}${m.id === d.host ? ' · хозяин' : ''}${m.online ? '' : ' <span class="off">(нет связи)</span>'}</li>`).join('');
+        .map(m => `<li><span>${esc(m.name)}${m.id === myId ? ' (вы)' : ''}</span><small>${!m.online ? 'Нет связи' : m.id === d.host ? 'Хозяин' : m.bot ? 'Бот' : 'Игрок'}</small></li>`).join('');
     const host = d.host === myId, ready = d.members.filter(m => m.online).length;
+    $('listed').closest('label').hidden = d.listed === undefined;
+    $('listed').checked = d.listed;
+    $('listed').disabled = !host;
     $('idle-timer').checked = d.idleTimer;
     $('idle-timer').disabled = !host;
     $('bot-controls').hidden = !host;
@@ -184,6 +216,10 @@ socket.on('room', d => {
     $('lobby-hint').textContent = ready < d.min
         ? `Для начала партии нужно минимум ${d.min} участника. Сейчас готово: ${ready} из ${d.min}.`
         : host ? 'Можно начинать' : 'Ждём, пока хозяин салуна начнёт игру';
+    if (d.listed === undefined) {
+        $('lobby-hint').append(document.createElement('br'), 'Старая версия сервера. Статистика и реванш недоступны.');
+        legacyNotice($('lobby-hint'));
+    }
 });
 
 socket.on('cardFlights', flights => {
@@ -208,6 +244,7 @@ socket.on('cardFlights', flights => {
         const visitsTarget = zone === 'discard' && Boolean(to);
         const duration = visitsTarget ? 750 : 480;
         tableAudio.card(zone, nextStart / 1000, visitsTarget);
+        if (card && zone === 'discard' && !S.pending && ((to && ['BANG', 'MISSED'].includes(card.key)) || card.key === 'GATLING')) tableAudio.effect('shot', nextStart / 1000 + .32);
         const delay = nextStart;
         nextStart += card ? duration : 100;
         if (reduceMotion) continue;
@@ -307,17 +344,26 @@ function scheduleOutcome(effect) {
 }
 
 socket.on('cardEffects', effects => {
-    if (inGame) effects.forEach(scheduleOutcome);
+    if (!inGame) return;
+    for (const effect of effects) {
+        scheduleOutcome(effect);
+        const sound = effect.kind === 'cover' ? 'cover' : effect.explosion ? 'boom' : null;
+        if (sound) tableAudio.effect(sound, Math.max(0, ((flightEnds.get(effect.playerId) || 0) - performance.now()) / 1000));
+    }
 });
 
 function showAutopilotCountdown(waiting) {
     clearInterval(autopilotTicker);
     const notice = $('autopilot-countdown');
+    $('clock').hidden = !waiting;
     notice.hidden = !waiting;
     if (!waiting) return;
     const deadline = performance.now() + waiting.remainingMs;
     const update = () => {
         const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+        $('clock').textContent = seconds + ' с';
+        $('clock').classList.toggle('urgent', seconds <= 10);
+        $('clock').title = 'До автопилота · ' + nameOf(waiting.playerId);
         const name = nameOf(waiting.playerId);
         const mine = waiting.playerId === myId;
         notice.hidden = waiting.mode === 'idle' && seconds > 15;
@@ -336,23 +382,31 @@ socket.on('state', s => {
     if (!room?.inGame || s.gameId !== room.gameId || s.me.id !== myId) return;
     synced();
     const justFinished = s.winner && !S?.winner;
+    let healAt = null;
     if (S && S.gameId === s.gameId) {
         for (const player of s.players) {
             const before = S.players.find(p => p.id === player.id);
             if (before?.alive && player.alive && player.hp > before.hp) {
+                healAt = Math.max(healAt || 0, flightEnds.get(player.id) || 0);
                 scheduleOutcome({ playerId: player.id, kind: 'heal', amount: player.hp - before.hp });
             }
         }
     }
+    if (healAt !== null) tableAudio.effect('heal', Math.max(0, (healAt - performance.now()) / 1000));
+    tableAudio.atTable(!s.paused && !s.winner);
     if (!s.winner && s.turn === myId && S?.turn !== myId) tableAudio.turn();
     inGame = true; S = s;
     if (sel && (!s.me.hand.some(c => c.id === sel.id) || cardAction(sel) !== 'target')) sel = null;
     if (!sel || (pickFor && !validTarget(sel, s.players.find(p => p.id === pickFor.target.id)))) pickFor = null;
     show('game'); render();
     showAutopilotCountdown(s.autopilot);
+    if (s.winner) updateRematch(s);
     if (justFinished) {
+        $('tools').close();
+        $('card-details').close();
         const latestOutcome = Math.max(0, ...[...seatOutcomes.values()].map(outcome => outcome.until));
         const delay = latestOutcome - performance.now();
+        tableAudio.effect(editions[s.winner]?.roles.includes(s.players.find(p => p.id === myId)?.role) ? 'win' : 'loss', Math.max(0, delay / 1000));
         if (delay > 0) editionTimer = setTimeout(() => showEdition(S), delay);
         else showEdition(s);
     }
@@ -466,7 +520,7 @@ function promptText(targetCount, defense) {
         if (pd.type === 'draw') return mine
             ? `${myCharacter}: ${pd.kind === 'KIT' ? 'верните одну из трёх карт на верх колоды' : 'откуда взять первую карту?'}`
             : `${nameOf(pd.cur)} берёт карты`;
-        if (pd.type === 'store') return mine ? 'Выберите карту с ярмарки' : `На ярмарке выбирает ${nameOf(pd.cur)}`;
+        if (pd.type === 'store') return mine ? 'Ярмарка · нажмите на карту' : `На ярмарке выбирает ${nameOf(pd.cur)}`;
         if (!mine) return `Ждём ответа: ${nameOf(pd.cur)}`;
     }
     if (s.turn !== myId) return `Ходит ${nameOf(s.turn)}`;
@@ -556,7 +610,50 @@ function bindCardPreview(item, info) {
     }, true);
 }
 
-function openCardDetails(card) {
+let storePreview = null;
+function syncStorePreview() {
+    const take = $('take-store-card');
+    take.hidden = true;
+    if (!storePreview) return;
+    const pending = S?.pending;
+    if (S?.paused || S?.winner || pending?.type !== 'store' ||
+        !pending.cards.some(c => c.id === storePreview.id)) {
+        $('card-details').close();
+        storePreview = null;
+        return;
+    }
+    take.hidden = pending.cur !== myId;
+}
+$('card-details').onclose = () => { storePreview = null; };
+$('take-store-card').onclick = () => {
+    syncStorePreview();
+    if (!storePreview || $('take-store-card').hidden) return;
+    const cardId = storePreview.id;
+    storePreview = null;
+    $('card-details').close();
+    move('pickStore', { cardId });
+};
+
+function unavailableReason(card) {
+    if (!S || !S.me.hand.includes(card) || cardAction(card)) return '';
+    const p = S.players.find(x => x.id === myId);
+    if (S.winner) return 'Партия завершена';
+    if (!p.alive) return 'Вы выбыли';
+    if (S.paused) return 'Игра на паузе';
+    if (S.pending) return S.pending.cur !== myId ? 'Ждём другого игрока' :
+        S.pending.need ? 'Эта карта не подходит для ответа' : 'Сначала завершите выбор на столе';
+    if (S.turn !== myId) return 'Сейчас ход другого игрока';
+    if (S.phase !== 'play') return 'Сначала завершите текущее действие';
+    if (card.key === 'BEER') return p.hp >= p.maxHp ? 'Здоровье уже полное' : 'Осталось только двое';
+    if (card.key === 'MISSED') return 'Только для ответа на атаку';
+    if (card.key === 'BANG') return 'Вы уже стреляли в этот ход';
+    if (card.target) return 'Нет подходящей цели';
+    return 'Такая карта уже лежит на столе';
+}
+
+function openCardDetails(card, fromStore = false) {
+    storePreview = fromStore ? card : null;
+    syncStorePreview();
     $('card-details-art').src = cardArtUrl(card);
     $('card-details-name').textContent = `${card.name} · ${card.rank}${card.suit}`;
     const printed = card.printedKey || card.key;
@@ -564,6 +661,8 @@ function openCardDetails(card) {
     $('card-details-rule').textContent = printed === card.key
         ? rule
         : `${rule} Тэсс Перевёртыш может сыграть эту карту как «${effectiveCardName(card)}».`;
+    const reason = unavailableReason(card);
+    if (reason) $('card-details-rule').textContent += ' Сейчас недоступна. ' + reason + '.';
     $('card-details').showModal();
 }
 
@@ -653,6 +752,14 @@ const editions = {
     'Маршал и Конвойные': { title: 'Маршал удержал город', roles: ['Маршал', 'Конвойный'] },
 };
 
+$('rematch').onclick = () => send('rematch', S?.gameId);
+function updateRematch(game) {
+    const r = game.rematch;
+    $('rematch').hidden = !r;
+    $('rematch').disabled = !r?.available;
+    $('rematch').textContent = !r?.available ? 'Для реванша нужен полный состав' :
+        (r.votes.includes(myId) ? 'Отменить голос' : 'Реванш') + ' · ' + r.votes.length + '/' + r.total;
+}
 function showEdition(game) {
     clearTimeout(editionTimer);
     const edition = editions[game?.winner];
@@ -666,7 +773,22 @@ function showEdition(game) {
             <figcaption><strong>${esc(player.name)}</strong><span>${esc(player.role)}</span></figcaption>
         </figure>`)
         .join('');
+    const stats = new Map((game.results ?? []).map(row => [row.id, row]));
+    const names = game.players.filter(p => stats.get(p.id)?.best)
+        .map(p => p.name + ' (' + stats.get(p.id).score + ')');
+    dialog.querySelector('details').hidden = !stats.size;
+    $('edition-best').textContent = names.length
+        ? '★ ' + (names.length > 1 ? 'Лучшие игроки' : 'Лучший игрок') + ' — ' + names.join(', ')
+        : 'Для этой партии сохранились только роли и победители. Сервер не передал статистику.';
+    if (!stats.size) legacyNotice($('edition-best'));
+    $('results').innerHTML = game.players.map(player => {
+        const row = stats.get(player.id);
+        const won = edition.roles.includes(player.role);
+        return `<tr class="${won ? 'won' : ''}"><th>${row?.best ? '★ ' : ''}${esc(player.name)}<small>${esc(player.role)}</small></th><td>${row?.damage ?? '—'}</td><td>${row?.healing ?? '—'}</td><td>${row?.cards ?? '—'}</td></tr>`;
+    }).join('');
+    updateRematch(game);
     dialog.showModal();
+    dialog.scrollTop = 0;
 }
 
 function openChar(p) {
@@ -841,6 +963,7 @@ function render() {
     else if ($('exit-dialog').open) updateExitNote();
 
     const store = $('store');
+    syncStorePreview();
     store.hidden = !pending?.cards;
     store.innerHTML = '';
     if (!store.hidden) pending.cards.forEach(c => {
@@ -848,10 +971,14 @@ function render() {
         b.className = 'card small ' + c.type;
         b.dataset.cardId = c.id;
         b.innerHTML = cardHTML(c);
-        const event = { store: 'pickStore', draw: 'drawChoice', check: 'chooseCheck' }[pending.type];
         b.setAttribute('aria-label', `${c.name}, ${c.rank}${c.suit}`);
-        b.disabled = pending.cur !== myId;
-        b.onclick = () => move(event, { cardId: c.id });
+        if (pending.type === 'store') {
+            b.setAttribute('aria-haspopup', 'dialog');
+            b.onclick = () => openCardDetails(c, true);
+        } else {
+            b.disabled = pending.cur !== myId;
+            b.onclick = () => move(pending.type === 'draw' ? 'drawChoice' : 'chooseCheck', { cardId: c.id });
+        }
         store.appendChild(b);
     });
 
@@ -924,6 +1051,7 @@ function render() {
         });
         info.className = 'card-info';
         info.setAttribute('aria-label', `Описание карты «${c.name}»`);
+        if (!action) info.title = item.title = unavailableReason(c);
         item.append(play, info);
         bindCardPreview(item, info);
         hand.append(item);
