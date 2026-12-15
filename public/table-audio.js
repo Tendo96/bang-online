@@ -128,12 +128,12 @@ const tableAudio = (() => {
         get enabled() { return enabled; },
         unlock,
         setEnabled,
-        card(zone, delay, visitsTarget) {
+        card(zone, delay, visitsTarget, scale = 1) {
             if (!enabled || context?.state !== 'running') return;
             const start = context.currentTime + delay + .015;
             rustle(start, 1900, .13, zone === 'hand' ? .19 : .12);
             if (zone !== 'hand') {
-                const end = start + (visitsTarget ? .70 : .43);
+                const end = start + (visitsTarget ? .70 : .43) * scale;
                 rustle(end, 650, .07, .19);
                 tone(end, 125, .06, .12);
             }

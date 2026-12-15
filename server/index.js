@@ -9,14 +9,24 @@ const { autoStep } = require('./autopilot');
 
 const { playBot } = require('./bot');
 
-const profiles = require('./profiles');
+const { open } = require('./profiles');
+let profiles;
+let stopping = false;
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
 const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 7;
-const BOT_ACTION_DELAY = 2000;
+const gameMotion = require('../public/motion');
+function botDelay(r) {
+    const speed = Math.max(0, ...r.members.filter(m => !m.bot && online(m.id))
+        .map(m => byPid.get(m.id)?.motionScale ?? 1));
+    const flights = r.revision === 0
+        ? gameMotion.deal(r.game.players.map(p => ({ id: p.id, handCount: p.hand.length })))
+        : r.game.cardFlights;
+    return gameMotion.botDelay(flights, r.game.cardEffects, speed);
+}
 const OFFLINE_ACTION_DELAY = 15000;
 const IDLE_ACTION_DELAY = 60000;
 const TTL = 10 * 60 * 1000;     // сколько хранить отключившегося игрока и пустую комнату
@@ -62,16 +72,50 @@ function sendTo(r, pid) {
     if (r.game && r.game.byId(pid)) sendState(r, pid);
 }
 const sendRoom = r => r.members.forEach(m => { if (!m.bot && online(m.id)) sendTo(r, m.id); });
+const saves = new Set();
+async function saveGame(gameId, results) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await profiles.recordGame(gameId, results);
+            break;
+        } catch (error) {
+            if (attempt === 2) {
+                console.error('Ошибка записи итогов партии', gameId, error.code);
+                for (const r of results) emitTo(r.id, 'errorMsg', 'Не удалось сохранить результат в профиле');
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+    }
+    await Promise.all(results.map(async r => {
+        try {
+            const updated = await profiles.lookup(r.profileId);
+            const session = sessions.get('profile-' + r.profileId);
+            if (!session || !updated) return;
+            const prev = session.profile.data;
+            if (updated.data.wins + updated.data.losses < prev.wins + prev.losses) return;
+            session.profile = updated;
+            emitTo(session.pid, 'profile', updated.data);
+        } catch (error) {
+            console.error('Не удалось обновить статистику после записи', error.code);
+        }
+    }));
+}
+
 function sendStates(r) {
     if (r.game.winner && !r.recorded) {
         r.recorded = true;
-        for (const result of r.game.results()) {
-            const s = byPid.get(result.id);
-            if (!s?.profile) continue;
-            try {
-                profiles.record(s.profile, result.won);
-                emitTo(s.pid, 'profile', s.profile.data);
-            } catch { emitTo(s.pid, 'errorMsg', 'Не удалось сохранить результат в профиле'); }
+        const results = [];
+        for (const row of r.game.results()) {
+            const profile = byPid.get(row.id)?.profile;
+            if (!profile) continue;
+            const player = r.game.byId(row.id);
+            results.push({ ...row, profileId: profile.id, role: player.role, character: player.char });
+        }
+        if (results.length) {
+            const pending = saveGame(r.game.id, results);
+            saves.add(pending);
+            pending.finally(() => saves.delete(pending));
         }
     }
     const flights = r.game.cardFlights.splice(0);
@@ -93,6 +137,7 @@ function removeMember(r, pid) {
 
 // Один таймер на решение. Новая рассылка или ошибочная команда срок не продлевают.
 function schedule(r, newAction = false) {
+    if (stopping) return;
     const g = r.game;
     const actor = g && !g.winner ? (g.pending?.cur ?? g.cur.id) : null;
     const member = r.members.find(m => m.id === actor);
@@ -100,7 +145,7 @@ function schedule(r, newAction = false) {
         : r.idlePlayers.has(actor) ? 'auto' : r.idleTimer ? 'idle' : null;
     if (newAction || !mode || r.clock?.actor !== actor || r.clock.mode !== mode) {
         clearTimeout(r.clock?.timer);
-        const remaining = mode === 'idle' ? IDLE_ACTION_DELAY : mode === 'offline' ? OFFLINE_ACTION_DELAY : BOT_ACTION_DELAY;
+        const remaining = !mode ? 0 : mode === 'idle' ? IDLE_ACTION_DELAY : mode === 'offline' ? OFFLINE_ACTION_DELAY : botDelay(r);
         r.clock = mode ? { actor, mode, remaining } : null;
     }
     const clock = r.clock;
@@ -131,9 +176,22 @@ function schedule(r, newAction = false) {
 }
 
 // ---------- соединения ----------
+// Resolve the key before accepting events. A database outage must not invalidate a key.
+io.use(async (socket, next) => {
+    const key = socket.handshake.auth?.key;
+    if (key) {
+        try { socket.data.profile = await profiles.login(key); }
+        catch (error) {
+            console.error('Ошибка входа в профиль', error.code);
+            return next(new Error('PROFILE_UNAVAILABLE'));
+        }
+    }
+    next();
+});
+
 io.on('connection', socket => {
     const auth = socket.handshake.auth || {};
-    const profile = auth.key ? profiles.login(auth.key) : null;
+    const profile = socket.data?.profile;
     if (auth.key && !profile) socket.emit('profileError');
     const token = profile ? 'profile-' + profile.id : auth.token;
     if (!profile && (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token))) return socket.disconnect(true);
@@ -152,6 +210,9 @@ io.on('connection', socket => {
     }
     const s0 = sessions.get(token);
     if (s0) {
+        if (profile && profile.data.wins + profile.data.losses >= s0.profile.data.wins + s0.profile.data.losses) {
+            s0.profile = profile;
+        }
         if (s0.connected) emitTo(s0.pid, 'sessionReplaced', true);
         s0.sid = socket.id; s0.connected = true;
         const r = rooms.get(s0.room);
@@ -165,6 +226,11 @@ io.on('connection', socket => {
         }
     } else socket.emit('noSession');
 
+    socket.on('motionSpeed', key => {
+        const session = me();
+        if (session && gameMotion.speeds.has(key)) session.motionScale = gameMotion.speeds.get(key);
+    });
+
     socket.on('setName', name => {
         name = String(name || '').trim().slice(0, 16);
         if (!name) return err('Введите имя');
@@ -177,14 +243,30 @@ io.on('connection', socket => {
         socket.emit('session', sessionInfo(s));
     });
 
-    socket.on('createProfile', () => {
+    socket.on('createProfile', async () => {
         const s = me();
         if (!s || s.room || s.profile || s.createdProfile) return;
+        s.createdProfile = true;
         try {
-            const key = profiles.create(s.name);
-            s.createdProfile = true;
-            socket.emit('profileCreated', key);
-        } catch { err('Не удалось создать профиль'); }
+            const key = await profiles.create(s.name);
+            if (me() === s && !s.room) socket.emit('profileCreated', key);
+            else s.createdProfile = false;
+        } catch {
+            s.createdProfile = false;
+            err('Не удалось создать профиль');
+        }
+    });
+
+    socket.on('profileHistory', async () => {
+        const s = me();
+        if (!s?.profile || s.loadingHistory) return;
+        s.loadingHistory = true;
+        try {
+            const history = await profiles.recent(s.profile.id);
+            if (me() === s) socket.emit('profileHistory', history);
+        } catch {
+            socket.emit('profileHistory', null);
+        } finally { s.loadingHistory = false; }
     });
     socket.on('listRooms', () => {
         if (!me() || me().room) return;
@@ -411,5 +493,28 @@ setInterval(() => {
     });
 }, 60000).unref();
 
-const PORT = process.env.PORT || 8080;
-server.listen(PORT, () => console.log(`Сервер запущен на http://localhost:${PORT}`));
+async function start(options) {
+    profiles = await open(options);
+    if (process.env.RENDER && profiles.dialect === 'SQLite')
+        console.warn('DATABASE_URL не задан. Для сохранения профилей между развёртываниями подключите PostgreSQL.');
+    console.log('Хранилище профилей', profiles.dialect, 'перенесено из JSON', profiles.imported);
+    const port = process.env.PORT || 8080;
+    server.listen(port, () => console.log('Сервер запущен на порту', port));
+    return profiles;
+}
+
+const flush = () => Promise.all([...saves]);
+if (require.main === module) {
+    start().catch(error => {
+        console.error('Не удалось открыть базу профилей. Проверьте подключение и файлы профилей.', error.code);
+        process.exitCode = 1;
+    });
+    process.once('SIGTERM', async () => {
+        stopping = true;
+        for (const room of rooms.values()) clearTimeout(room.clock?.timer);
+        io.close();
+        await flush();
+        await profiles?.close();
+    });
+}
+module.exports = { start, flush };

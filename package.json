@@ -6,10 +6,12 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "nodemon server/index.js",
+    "profiles:import": "node server/profiles.js",
     "test": "node --test"
   },
   "dependencies": {
     "express": "^4.19.2",
+    "pg": "^8.23.1",
     "socket.io": "^4.7.5"
   },
   "devDependencies": {

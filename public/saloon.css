@@ -158,17 +158,6 @@
 #hand .hand-card .card-info:hover, #hand .hand-card .card-info:focus-visible {
     background: transparent; color: #962e16;
 }
-#play-dock #store .card .art { flex: 1 1 0; min-height: 0; }
-#store .art img { object-fit: contain; }
-#store .card .sr { padding: 1px 4px; font-size: .76rem; }
-#store .card .nm { line-height: 1.1; font-size: .7rem; padding-inline: 1px; }
-#play-dock #store { scrollbar-width: thin; scrollbar-color: #bd975c #39271c; }
-#play-dock #status:has(#store [aria-haspopup]) #recent-event:not(.attack-result) { display: none; }
-@media (max-width: 539px) and (max-height: 700px) {
-    #play-dock #store:has([aria-haspopup]) .card { height: 68px; width: 92px; }
-    #play-dock #store:has([aria-haspopup]) { margin-top: 2px; }
-    #play-dock #status:has(#store [aria-haspopup]) { max-height: 57%; }
-}
 #store .card[aria-haspopup]::after {
     content: "ⓘ"; position: absolute; right: 3px; top: 0; font: bold .8rem/1 Georgia, serif;
 }
@@ -284,3 +273,100 @@
     #table-tools, #clock, #open-log, #sound-btn { font-size: .68rem; padding-inline: 2px; line-height: 1.1; }
     #table-tools { flex-shrink: 0; }
 }
+
+/* Общий выбор над колодой. Размеры сетки игроков не меняются. */
+.table-layout { position: relative; }
+#table-choice {
+    position: absolute; inset: 0; z-index: 6;
+    display: grid; place-items: safe center; overflow: auto;
+    background: #1c0d078c; padding: 5px;
+}
+.choice-panel {
+    width: fit-content; max-width: 100%; min-width: 0; padding: 16px;
+    color: #ffebc5; text-align: center;
+    border: 1px solid #c99757; border-radius: 10px;
+    background: radial-gradient(ellipse at top, #573522, #281911);
+    box-shadow: inset 0 0 0 4px #2c1911, inset 0 0 0 5px #af774645, 0 10px 24px #12090688;
+}
+.choice-panel header { display: flex; justify-content: center; align-items: center; gap: 12px; }
+#choice-title { color: #ffdb96; font: bold 23px/1.1 Georgia, serif; }
+#cancel-pick { font-size: 14px; padding: 5px 9px; min-height: 34px; }
+#choice-hint { margin: 5px 0 12px; font: 500 14px/1.25 system-ui,sans-serif; overflow-wrap: anywhere; }
+#table-choice :is(#store,#pick) {
+    --cols: var(--count); --gap: 9px;
+    --width: min(119px, calc((100cqw - 50px - (var(--cols) - 1) * var(--gap)) / var(--cols)));
+    display: flex; gap: var(--gap); width: calc(var(--cols) * (var(--width) + var(--gap)) - var(--gap));
+    max-width: 100%; margin: 0 auto; align-items: stretch;
+}
+#table-choice .card.small {
+    flex: none; width: var(--width); height: min(155px, calc(var(--width) * 1.43));
+    border-width: 2px; border-radius: 7px; color: var(--ink);
+    box-shadow: 0 2px 6px #160c08aa; background: #f7e7c7;
+}
+#table-choice .card.small:hover, #table-choice .card.small:focus-visible { outline: 2px solid #ffd783; outline-offset: 1px; }
+#table-choice .card .art { flex: 1; min-height: 0; border: 0; background: transparent; padding: 0; }
+#table-choice .art img { object-fit: contain; }
+#table-choice .card .sr {
+    position: static; text-align: left; padding: 2px 4px;
+    font: bold 14px/1 system-ui,sans-serif; background: none;
+}
+#table-choice .sr br { display: none; }
+#table-choice .card .nm {
+    font: bold 14px/1.1 Georgia,serif; padding: 5px 2px;
+    overflow-wrap: anywhere; color: #fff3d4; background: var(--c);
+}
+#table-choice .deck-back { display: block; width: 100%; height: 100%; border: 0; border-radius: 0; }
+#table-choice .back-choice .portrait { padding: 4px; }
+#store .card[aria-haspopup]::after { top: 2px; font-size: 16px; }
+@container (width < 700px), (height < 350px) {
+    .choice-panel { padding: 9px; }
+    #choice-title { font-size: 18px; }
+    #choice-hint { font-size: 12px; margin: 3px 0 7px; }
+    #table-choice :is(#store,#pick) {
+        --cols: var(--compact-cols); --gap: 5px;
+        --width: min(110px, calc((100cqw - 34px - (var(--cols) - 1) * var(--gap)) / var(--cols)));
+    }
+    #table-choice .card.small { height: min(138px, calc(var(--width) * 1.4), calc((100cqh - 100px) / 2)); }
+    #table-choice :is(#store,#pick):not(:has(:nth-child(5))) .card.small { height: min(140px, calc(var(--width) * 1.4), 54cqh); }
+    #table-choice .card .nm { font-size: clamp(10px, 3cqw, 12px); padding: 3px 1px; }
+    #table-choice .card .sr { font-size: 11px; }
+    #store .card[aria-haspopup]::after { font-size: 12px; }
+}
+.seat:has(.speech) { z-index: 4; }
+.speech {
+    position: absolute; bottom: calc(100% - 9px); left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: 100%; padding: 7px 12px;
+    background: #fff3d3; color: #412615; pointer-events: none;
+    border: 1px solid #946039; border-radius: 10px;
+    font: bold 16px/1.15 Georgia, serif; box-shadow: 0 3px 8px #170f0b77;
+}
+.speech::after {
+    content: ""; position: absolute; bottom: -6px; left: calc(50% - 5px);
+    width: 10px; height: 10px; background: #fff3d3; transform: rotate(45deg);
+    border-right: 1px solid #946039; border-bottom: 1px solid #946039;
+}
+.seat[data-edge="north"] .speech { top: calc(100% - 9px); bottom: auto; }
+.seat[data-edge="north"] .speech::after { top: -6px; transform: rotate(225deg); }
+@container (width < 690px) {
+    .speech { font-size: 12px; padding: 5px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .speech { animation: say-line 3.6s ease both; }
+    @keyframes say-line {
+        0%, 100% { opacity: 0; }
+        6%, 88% { opacity: 1; }
+    }
+}
+
+.history-list article {
+    display: flex; align-items: center; gap: 12px; text-align: left;
+    border-bottom: 1px solid #aa8558; padding: 12px 0; line-height: 1.35;
+}
+#tools-body .history-list img {
+    width: clamp(38px, 12vw, 58px); height: auto; margin: 0;
+    border: 1px solid #936337; border-radius: 4px;
+}
+.history-list .win { color: #29552c; }
+.history-list .loss { color: #903523; }
+.history-list small { display: block; font: .8rem/1.4 system-ui, sans-serif; color: #523822; }
+.history-list time { white-space: nowrap; font: .78rem system-ui, sans-serif; color: #604932; }

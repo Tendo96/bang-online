@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="rooms.css">
     <link rel="stylesheet" href="saloon.css">
+    <link rel="stylesheet" href="motion.css">
+    <link rel="stylesheet" href="equipment.css">
 </head>
 <body>
     <div id="toast" hidden></div>
@@ -147,6 +149,7 @@
                 </div>
             </header>
             <div class="table-layout" role="region" aria-label="Места игроков и колода">
+                <div class="dust" aria-hidden="true"></div>
                 <div class="board-piles">
                     <div class="pile">
                         <span class="deck-back"><b id="deck-count"></b></span>
@@ -158,6 +161,16 @@
                     </div>
                 </div>
                 <div class="roster" id="roster"></div>
+                <section id="table-choice" aria-labelledby="choice-title" hidden>
+                    <div class="choice-panel">
+                        <header><h3 id="choice-title"></h3>
+                            <button id="cancel-pick" class="ghost" hidden>Отмена</button>
+                        </header>
+                        <p id="choice-hint" aria-live="polite"></p>
+                        <div id="store" hidden></div>
+                        <div id="pick" hidden></div>
+                    </div>
+                </section>
             </div>
         </section>
         <div id="play-dock">
@@ -180,8 +193,6 @@
                 </div>
                 <p id="recent-event" hidden></p>
                 <p id="autopilot-countdown" hidden></p>
-                <div id="store" hidden></div>
-                <div id="pick" hidden></div>
                 <div id="targets" role="group" aria-label="Подходящие цели" hidden></div>
             </section>
             <section id="hand-wrap">
@@ -208,7 +219,9 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="table-audio.js"></script>
+    <script src="motion.js"></script>
     <script src="client.js"></script>
+    <script src="visuals.js"></script>
     <script src="panels.js"></script>
 </body>
 </html>

@@ -59,20 +59,28 @@ class Game {
     has(p, key) { return p.table.some(c => c.key === key); }
     drop(c) { this.discard.push(c); }
 
+    discardGear(player, card) {
+        this.drop(card);
+        this.cardFlights.push({ from: player.id, zone: 'discard', card, equipment: true });
+    }
+
     drawToHand(player, count) {
-        const cards = this.draw(count);
+        const cards = this.draw(count, player.id);
         player.hand.push(...cards);
-        // Добор виден всем, но лица карт остаются в приватном состоянии руки.
-        for (let i = 0; i < cards.length; i++) this.cardFlights.push({ from: 'deck', to: player.id, zone: 'hand' });
         return cards;
     }
 
-    draw(n) {
+    draw(n, recipient) {
         const out = [];
         while (n-- > 0) {
-            if (!this.deck.length) { this.deck = shuffle(this.discard); this.discard = []; }
+            if (!this.deck.length && this.discard.length) {
+                this.cardFlights.push({ from: 'discard', zone: 'shuffle' });
+                this.deck = shuffle(this.discard);
+                this.discard = [];
+            }
             if (!this.deck.length) break;
             out.push(this.deck.pop());
+            if (recipient) this.cardFlights.push({ from: 'deck', to: recipient, zone: 'hand' });
         }
         return out;
     }
@@ -170,13 +178,15 @@ class Game {
             p.table.splice(p.table.indexOf(charge), 1);
             this.say(`${p.name} проверяет пороховой заряд: ${card.rank}${card.suit}`);
             if (isExplosion(card)) {
-                this.drop(charge);
+                this.discardGear(p, charge);
                 this.say('💥 Пороховой заряд взорвался! −3 ❤️');
                 this.damage(p, 3, null);
                 if (this.winner) return;
                 if (!p.alive) return this.nextTurn();
             } else {
-                this.nextAlive(p).table.push(charge);
+                const next = this.nextAlive(p);
+                next.table.push(charge);
+                this.cardFlights.push({ from: p.id, to: next.id, card: charge, zone: 'table' });
                 this.say('Пороховой заряд переходит к следующему игроку');
             }
             this.checkPrison(p);
@@ -189,7 +199,7 @@ class Game {
 
         this.checkCard(p, 'prison', card => card.suit === '♥', card => {
             p.table.splice(p.table.indexOf(prison), 1);
-            this.drop(prison);
+            this.discardGear(p, prison);
             if (card.suit === '♥') {
                 this.say(`${p.name} выходит из тюрьмы (${card.rank}${card.suit})`);
                 this.drawForTurn(p);
@@ -256,6 +266,7 @@ class Game {
             }
             if (p.char === 'GRINGO' && src && src !== p) {
                 for (let i = 0; i < n && src.hand.length; i++) {
+                    this.cardFlights.push({ from: src.id, to: p.id, zone: 'hand' });
                     p.hand.push(src.hand.splice(Math.floor(Math.random() * src.hand.length), 1)[0]);
                     this.say(`${p.name} забирает карту у ${src.name}`);
                 }
@@ -273,16 +284,22 @@ class Game {
         this.say(`💀 ${p.name} выбывает. Роль: ${p.role}`);
         const sam = this.alive().find(x => x.char === 'SAM');
         if (sam) {
+            for (const card of p.hand) this.cardFlights.push({ from: p.id, to: sam.id, zone: 'hand' });
+            for (const card of p.table) this.cardFlights.push({ from: p.id, to: sam.id, zone: 'hand', card });
             sam.hand.push(...p.hand, ...p.table);
             this.say(`${sam.name} забирает все карты выбывшего`);
-        } else this.discard.push(...p.hand, ...p.table);
+        } else {
+            this.discard.push(...p.hand);
+            for (const card of p.table) this.discardGear(p, card);
+        }
         p.hand = []; p.table = [];
         if (src && src !== p && src.alive) {
             if (p.role === 'Головорез') {
                 this.drawToHand(src, 3);
                 this.say(`${src.name} берёт 3 карты за головореза`);
             } else if (p.role === 'Конвойный' && src.role === 'Маршал') {
-                this.discard.push(...src.hand, ...src.table);
+                this.discard.push(...src.hand);
+                for (const card of src.table) this.discardGear(src, card);
                 src.hand = []; src.table = [];
                 this.say('Маршал убил конвойного и сбрасывает все карты');
             }
@@ -451,7 +468,7 @@ class Game {
                     const old = p.table.find(x => x.action === 'weapon');
                     if (old) {
                         p.table.splice(p.table.indexOf(old), 1);
-                        this.drop(old);
+                        this.discardGear(p, old);
                         this.say(`${p.name} сбрасывает со стола «${old.name}»`);
                     }
                 } else if (this.has(p, c.key)) return fail('Такая карта уже лежит перед вами');
@@ -471,6 +488,7 @@ class Game {
             if (!t.alive) continue;
             pd.cur = t.id;
             if (pd.type === 'gatling') {
+                this.cardFlights.push({ zone: 'focus', to: t.id });
                 this.tryBarrel(t, 1, hits => {
                     if (!hits) return;
                     this.cardEffects.push({ playerId: t.id, kind: 'cover' });

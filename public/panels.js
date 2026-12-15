@@ -17,6 +17,21 @@
         if (!dialog.open) dialog.showModal();
         dialog.scrollTop = 0;
     }
+    function speedControl(parent) {
+        const label = document.createElement('label');
+        label.className = 'motion-setting';
+        const select = document.createElement('select');
+        const options = { normal: 'Обычные', slow: 'Медленные', fast: 'Быстрые', off: 'Выключены' };
+        for (const [key, name] of Object.entries(options)) select.add(new Option(name, key));
+        label.append('Анимации', select);
+        parent.append(label);
+        select.onchange = () => {
+            localStorage.setItem('kartechMotion', select.value);
+            updateMotion();
+        };
+        updateMotion();
+    }
+    speedControl(document.querySelector('.room-settings'));
     function table() {
         open('table', 'За столом');
         action('Справочник', reference);
@@ -25,6 +40,7 @@
             tableAudio.setMusic(!tableAudio.music);
             table();
         });
+        speedControl(body);
         if (S.winner || !S.players.find(p => p.id === myId)?.alive) return;
         text('Реплика за столом · раз в 4 секунды');
         phrases.forEach((phrase, index) => action(phrase, () => {
@@ -33,7 +49,7 @@
         }));
     }
     socket.on('phrase', ({ id, index }) => {
-        if (S && phrases[index]) toast(nameOf(id) + ' — ' + phrases[index]);
+        if (S && phrases[index]) speak(id, phrases[index]);
     });
     $('listed').onchange = () => send('listRoom', $('listed').checked);
     function rooms() {
@@ -72,6 +88,8 @@
     socket.on('profile', data => {
         profile = data;
         $('hello').textContent = data.name + ' · победы ' + data.wins;
+        if (dialog.open && panel === 'history') send('profileHistory');
+        if (dialog.open && panel === 'profile') account();
     });
     socket.on('profileError', () => {
         socket.auth.key = null;
@@ -90,11 +108,47 @@
         sessionStorage.setItem('newProfile', '1');
         useKey(key);
     });
+    function historyPanel() {
+        open('history', 'Последние партии');
+        action('К профилю', account);
+        text('Загружаем результаты…');
+        send('profileHistory');
+    }
+    socket.on('profileHistory', async rows => {
+        if (panel !== 'history' || !dialog.open) return;
+        open('history', 'Последние партии');
+        action('К профилю', account);
+        if (!rows) {
+            text('Не удалось загрузить результаты.');
+            action('Попробовать ещё раз', historyPanel);
+            return;
+        }
+        if (!rows.length) {
+            text('Здесь появятся последние 10 партий, сыгранных с этим профилем после обновления.');
+            return;
+        }
+        const list = document.createElement('div');
+        list.className = 'history-list';
+        body.append(list);
+        try { await loadGuide(); } catch { /* The results also work without portraits. */ }
+        if (!list.isConnected) return;
+        for (const row of rows) {
+            const character = guide?.characters.find(c => c.key === row.character_key);
+            const date = new Date(row.played_at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
+            const item = document.createElement('article');
+            item.innerHTML = portrait(row.character_key) +
+                '<div><strong class="' + (row.won ? 'win' : 'loss') + '">' + (row.won ? 'Победа' : 'Поражение') +
+                '</strong> <time>' + esc(date) + '</time><br>' + esc([row.player_role, character?.name].filter(Boolean).join(' · ')) +
+                '<small>Урон ' + esc(row.damage) + ' · Лечение ' + esc(row.healing) + ' · Сыграно карт ' + esc(row.cards) + '</small></div>';
+            list.append(item);
+        }
+    });
     function account() {
         open('profile', profile ? 'Мой профиль' : 'Профиль игрока');
         if (profile) {
             text(profile.name);
             text('Победы — ' + profile.wins + ' · Поражения — ' + profile.losses);
+            action('Последние партии', historyPanel);
             text('В этом браузере вход автоматический. Сохраните личный ключ перед выходом или сменой устройства. Он даёт доступ к профилю, храните его в секрете.');
             action('Показать личный ключ', function () {
                 const field = document.createElement('input');
@@ -117,7 +171,7 @@
             return;
         }
         if (!$('menu').hidden) {
-            text('Профиль сохраняет победы и поражения. Игра сама выдаст вам личный ключ.');
+            text('Профиль сохраняет победы, поражения и историю партий. Игра сама выдаст вам личный ключ.');
             action('Создать профиль', () => send('createProfile'));
             action('У меня есть ключ', keyLogin);
             return;
@@ -170,16 +224,18 @@
         else action('Понятно', () => dialog.close());
         action('Справочник', reference);
     }
+    async function loadGuide() {
+        if (guide) return;
+        const response = await fetch('/guide.json', { cache: 'no-cache' });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json();
+        if (!Array.isArray(data.cards) || !Array.isArray(data.characters)) throw new Error('Invalid guide');
+        guide = data;
+    }
     async function reference() {
         open('guide', 'Справочник');
         try {
-            if (!guide) {
-                const response = await fetch('/guide.json', { cache: 'no-cache' });
-                if (!response.ok) throw new Error('HTTP ' + response.status);
-                const data = await response.json();
-                if (!Array.isArray(data.cards) || !Array.isArray(data.characters)) throw new Error('Invalid guide');
-                guide = data;
-            }
+            await loadGuide();
         } catch {
             if (panel === 'guide') {
                 text('Справочник не загрузился. Проверьте соединение и повторите попытку.');
@@ -188,27 +244,62 @@
             return;
         }
         if (panel !== 'guide') return;
-        const search = document.createElement('input');
-        search.placeholder = 'Карта, роль или персонаж';
-        search.setAttribute('aria-label', search.placeholder);
-        body.append(search);
-        const entries = [
-            ...Object.entries(roleGoals).map(([name, desc]) => ({ name, desc })),
-            ...guide.cards.map(c => ({ name: c.name, desc: CARD_INFO[c.key], art: cardArtUrl(c) })),
-            ...guide.characters.map(c => ({ name: c.name, desc: c.desc, portrait: c.key }))
+        const cards = guide.cards.map(c => ({ ...c, desc: CARD_INFO[c.key], art: cardArtUrl(c) }));
+        const groups = [
+            ['Персонажи', guide.characters.map(c => ({ ...c, portrait: c.key }))],
+            ['Карты действий', cards.filter(c => !gearInfo[c.key])],
+            ['Снаряжение', cards.filter(c => gearInfo[c.key])],
+            ['Роли', Object.entries(roleGoals).map(([name, desc]) => ({ name, desc }))]
         ];
-        for (const entry of entries) {
-            const row = document.createElement('details');
-            row.innerHTML = '<summary>' + esc(entry.name) + '</summary>' +
-                (entry.art ? '<img loading="lazy" alt="" src="' + esc(entry.art) + '">' : entry.portrait ? portrait(entry.portrait) : '') +
-                '<p>' + esc(entry.desc) + '</p>';
-            body.append(row);
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.placeholder = 'Поиск по всем разделам';
+        search.setAttribute('aria-label', search.placeholder);
+        const categories = document.createElement('div');
+        categories.className = 'guide-categories';
+        categories.setAttribute('role', 'group');
+        categories.setAttribute('aria-label', 'Разделы справочника');
+        const list = document.createElement('div');
+        list.className = 'guide-list';
+        body.replaceChildren(search, categories, list);
+        let selected = 0;
+        const normalize = value => value.toLowerCase().replaceAll('ё', 'е').trim();
+        function filter() {
+            const query = normalize(search.value);
+            list.replaceChildren();
+            groups.forEach(([title, entries], i) => {
+                categories.children[i].setAttribute('aria-pressed', String(!query && i === selected));
+                if (!query && i !== selected) return;
+                const matches = entries.filter(e => normalize([title, e.name, e.desc].join(' ')).includes(query));
+                if (!matches.length) return;
+                if (query) {
+                    const heading = document.createElement('h3');
+                    heading.textContent = title;
+                    list.append(heading);
+                }
+                for (const entry of matches) {
+                    const row = document.createElement('details');
+                    row.innerHTML = '<summary>' + esc(entry.name) + '</summary>' +
+                        (entry.art ? '<img loading="lazy" alt="" src="' + esc(entry.art) + '">' : entry.portrait ? portrait(entry.portrait) : '') +
+                        '<p>' + esc(entry.desc) + '</p>';
+                    list.append(row);
+                }
+            });
+            if (!list.childElementCount) list.textContent = 'Ничего не найдено. Попробуйте другое название.';
         }
-        search.oninput = () => {
-            for (const row of body.querySelectorAll('details')) {
-                row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
-            }
-        };
+        groups.forEach(([title, entries], i) => {
+            const button = btn(title, () => {
+                selected = i;
+                search.value = '';
+                filter();
+            });
+            const count = document.createElement('small');
+            count.textContent = entries.length;
+            button.append(count);
+            categories.append(button);
+        });
+        search.oninput = filter;
+        filter();
     }
     for (const button of document.querySelectorAll('[data-panel]')) {
         button.onclick = () => ({ table, rooms, learn, profile: account })[button.dataset.panel]();

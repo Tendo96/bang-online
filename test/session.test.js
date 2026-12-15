@@ -6,7 +6,8 @@ const { Server } = require('socket.io');
 const { Game } = require('../server/game');
 
 function mockConnections(t) {
-    let connect;
+    let connect, authenticate;
+    t.mock.method(Server.prototype, 'use', function (fn) { authenticate = fn; return this; });
     const sockets = new Map();
     const on = Server.prototype.on;
     t.mock.method(http.Server.prototype, 'listen', function () { return this; });
@@ -17,13 +18,13 @@ function mockConnections(t) {
     t.mock.method(Server.prototype, 'to', id => sockets.get(id));
 
     delete require.cache[require.resolve('../server/index')];
-    require('../server/index');
+    const app = require('../server/index');
 
     function open(id, token, key) {
         const handlers = new Map();
         const messages = new Map();
         const socket = {
-            id,
+            id, data: {},
             handshake: { auth: { token, key } },
             on: (event, handler) => handlers.set(event, handler),
             emit: (event, data) => messages.set(event, data),
@@ -31,10 +32,15 @@ function mockConnections(t) {
             messages,
         };
         sockets.set(id, socket);
+        if (key) return new Promise((resolve, reject) => authenticate(socket, error => {
+            if (error) return reject(error);
+            connect(socket);
+            resolve(socket);
+        }));
         connect(socket);
         return socket;
     }
-    return open;
+    return Object.assign(open, app);
 }
 
 test('only the current socket can act for a session', t => {
@@ -393,26 +399,24 @@ test('table phrases are fixed, rate-limited and do not alter the turn', t => {
     assert.equal(guest.messages.get('state').revision, 0);
 });
 
-test('profile key restores the same player and records a result once across rematch votes', t => {
+test('profile key restores the same player and records a result once across rematch votes', async t => {
     const fs = require('node:fs');
     const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'kartech-test-'));
-    const prev = process.env.KARTECH_PROFILE_DIR;
-    process.env.KARTECH_PROFILE_DIR = dir;
+    const open = mockConnections(t);
+    const db = await open.start({ url: null, directory: dir });
     t.after(() => {
-        if (prev === undefined) delete process.env.KARTECH_PROFILE_DIR;
-        else process.env.KARTECH_PROFILE_DIR = prev;
+        db.close();
         for (const file of fs.readdirSync(dir)) fs.unlinkSync(require('node:path').join(dir, file));
         fs.rmdirSync(dir);
     });
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-    const open = mockConnections(t);
     const view = t.mock.method(Game.prototype, 'viewFor');
     const guest = open('a', 'a'.repeat(32));
     guest.receive('setName', 'Ace');
-    guest.receive('createProfile');
+    await guest.receive('createProfile');
     const key = guest.messages.get('profileCreated');
     assert.match(key, /^[a-f0-9]{64}$/);
-    const user = open('b', 'b'.repeat(32), key);
+    const user = await open('b', 'b'.repeat(32), key);
     const other = open('c', 'c'.repeat(32));
     other.receive('setName', 'Guest');
     user.receive('createRoom');
@@ -425,10 +429,16 @@ test('profile key restores the same player and records a result once across rema
     g.winner = 'Головорезы';
     user.receive('rematch', g.id);
     user.receive('rematch', g.id);
-    const saved = require('../server/profiles').login(key);
+    await open.flush();
+    const saved = await db.login(key);
+    await user.receive('profileHistory');
+    const history = user.messages.get('profileHistory');
+    assert.equal(history.length, 1);
+    assert.equal(history[0].won, 1);
+    assert.equal(history[0].player_role, 'Головорез');
     assert.deepEqual(saved.data, { name: 'Ace', wins: 1, losses: 0 });
-    assert.equal(require('../server/profiles').login('wrong'), null);
-    const again = open('d', 'd'.repeat(32), key);
+    assert.equal(await db.login('wrong'), null);
+    const again = await open('d', 'd'.repeat(32), key);
     assert.equal(again.messages.get('session').pid, user.messages.get('session').pid);
     assert.equal(again.messages.get('session').profile.wins, 1);
 });
