@@ -78,9 +78,9 @@ async function copySqlite(db, directory) {
     try {
         source.exec('BEGIN');
         for (const p of source.prepare('SELECT * FROM kartech_profiles').iterate()) {
-            await db.query(`INSERT INTO kartech_profiles(id,name,initial_wins,initial_losses,created_at)
-                VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING`,
-                [p.id, p.name, p.initial_wins, p.initial_losses, p.created_at]);
+            await db.query(`INSERT INTO kartech_profiles(id,name,initial_wins,initial_losses,created_at,login,password_hash)
+                VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
+                [p.id, p.name, p.initial_wins, p.initial_losses, p.created_at, p.login ?? null, p.password_hash ?? null]);
         }
         for (const r of source.prepare('SELECT * FROM kartech_results').iterate()) {
             await db.query(`INSERT INTO kartech_results
@@ -94,9 +94,10 @@ async function copySqlite(db, directory) {
 
 async function open({ url = process.env.DATABASE_URL, directory = defaultDirectory(), migrate = false } = {}) {
     const db = url ? postgres(url) : await sqlite(directory);
-    let imported;
+    let imported, auth;
     try {
         for (const sql of schema) await db.query(sql);
+        auth = await require('./auth').initAuth(db, lookup);
         if (migrate && url && (await fs.readdir(directory)).includes('profiles.sqlite'))
             await copySqlite(db, directory);
         imported = await importLegacy(db, directory);
@@ -112,18 +113,21 @@ async function open({ url = process.env.DATABASE_URL, directory = defaultDirecto
         return key;
     }
 
-    async function lookup(id) {
-        const [row] = await db.query(`SELECT p.name,
+    async function lookup(id, sessionHash) {
+        const where = sessionHash ? 'p.session_hash=$1 AND p.expires_at>$2' : 'p.id=$1';
+        const params = sessionHash ? [sessionHash, new Date().toISOString()] : [id];
+        const [row] = await db.query(`SELECT p.id,p.name,p.login,
             p.initial_wins + COALESCE(SUM(r.won),0) AS wins,
             p.initial_losses + COUNT(r.game_id) - COALESCE(SUM(r.won),0) AS losses
             FROM kartech_profiles p LEFT JOIN kartech_results r ON r.profile_id = p.id
-            WHERE p.id = $1 GROUP BY p.id,p.name,p.initial_wins,p.initial_losses`, [id]);
-        return row ? { id, data: { name: row.name, wins: Number(row.wins), losses: Number(row.losses) } } : null;
+            WHERE ${where} GROUP BY p.id,p.name,p.login,p.initial_wins,p.initial_losses`, params);
+        return row ? { id: row.id, data: { name: row.name, ...(row.login ? { login: row.login } : {}), wins: Number(row.wins), losses: Number(row.losses) } } : null;
     }
 
     async function login(key) {
         if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return null;
-        return lookup(digest(key));
+        const profile = await lookup(digest(key));
+        return profile?.data.login ? null : profile;
     }
 
     async function recordGame(gameId, results) {
@@ -146,7 +150,7 @@ async function open({ url = process.env.DATABASE_URL, directory = defaultDirecto
             FROM kartech_results WHERE profile_id = $1 ORDER BY played_at DESC, game_id LIMIT 10`, [id]);
     }
 
-    return { dialect: db.dialect, imported, create, login, lookup, recordGame, recent, close: db.close };
+    return { auth, dialect: db.dialect, imported, create, login, lookup, recordGame, recent, close: db.close };
 }
 
 if (require.main === module) {

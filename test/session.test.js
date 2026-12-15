@@ -411,10 +411,7 @@ test('profile key restores the same player and records a result once across rema
     });
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const view = t.mock.method(Game.prototype, 'viewFor');
-    const guest = open('a', 'a'.repeat(32));
-    guest.receive('setName', 'Ace');
-    await guest.receive('createProfile');
-    const key = guest.messages.get('profileCreated');
+    const key = await db.create('Ace');
     assert.match(key, /^[a-f0-9]{64}$/);
     const user = await open('b', 'b'.repeat(32), key);
     const other = open('c', 'c'.repeat(32));

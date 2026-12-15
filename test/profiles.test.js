@@ -76,3 +76,55 @@ if (process.env.KARTECH_TEST_DATABASE_URL) test('moving SQLite to PostgreSQL twi
         } finally { await remote.close(); }
     }
 });
+
+for (const [dialect, url] of targets) {
+    test(dialect + ' password accounts persist, reject duplicates and revoke old sessions', async t => {
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kartech-auth-'));
+        const options = { url, directory };
+        let db = await open(options);
+        t.after(async () => {
+            await db.close();
+            await fs.rm(directory, { recursive: true, force: true });
+        });
+        const login = 'Игрок_' + crypto.randomBytes(4).toString('hex');
+        const password = 'example password';
+        assert.ok((await db.auth.account('register',{ login, password: 'short' })).error);
+        const first = await db.auth.account('register', { login, password });
+        assert.ok(first.token);
+        await assert.rejects(db.auth.account('register',{ login: login.toUpperCase(), password }),
+            e => e.code === '23505' || e.errcode === 2067);
+        await db.close();
+        db = await open(options);
+        assert.equal((await db.auth.resolve(first.token)).data.name, login);
+        assert.ok((await db.auth.account('login',{login,password:'bad password'})).error);
+        const second = await db.auth.account('login',{login: login.toLowerCase(),password});
+        assert.equal(await db.auth.resolve(first.token),null);
+        assert.equal((await db.auth.resolve(second.token)).id,first.id);
+        const change = await db.auth.account('change',{password:'replacement', oldPassword:password},second.token);
+        assert.ok(change.token);
+        assert.equal(await db.auth.resolve(second.token),null);
+        assert.ok((await db.auth.account('login',{login,password})).error);
+        await db.auth.account('logout',{},change.token);
+        assert.equal(await db.auth.resolve(change.token),null);
+    });
+
+    test(dialect + ' legacy conversion keeps results and invalidates the old key', async t => {
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kartech-link-'));
+        const db = await open({ url, directory });
+        t.after(async () => {
+            await db.close();
+            await fs.rm(directory, {recursive:true,force:true});
+        });
+        const key = await db.create('Старое имя');
+        const {id} = await db.login(key);
+        await db.recordGame(crypto.randomUUID(), [{ profileId:id, role:'Маршал',character:'BART',
+            won:true, damage:1, healing:0, cards:3 }]);
+        const values = {key,login:crypto.randomBytes(6).toString('hex'),password:'example password'};
+        const linked = await db.auth.account('link',values);
+        assert.equal(linked.id,id);
+        assert.equal(await db.login(key),null);
+        assert.ok((await db.auth.account('link',values)).error);
+        assert.equal((await db.auth.resolve(linked.token)).data.wins,1);
+        assert.equal((await db.recent(id)).length,1);
+    });
+}

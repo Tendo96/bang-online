@@ -96,18 +96,91 @@
         localStorage.removeItem('kartechKey');
         toast('Профиль не найден. Проверьте ключ или войдите как гость.');
     });
-    function useKey(key) {
-        if (key) localStorage.setItem('kartechKey', key);
-        else {
+    async function submitAuth(mode, values, button, error) {
+        button.disabled = true;
+        error.textContent = '';
+        try {
+            const response = await fetch('/auth/' + mode, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kartech': '1' },
+                body: JSON.stringify(values)
+            });
+            const data = await response.json();
+            if (!data.ok) {
+                error.textContent = data.error || 'Попробуйте ещё раз.';
+                return;
+            }
             localStorage.removeItem('kartechKey');
             localStorage.removeItem('bangToken');
-        }
-        location.reload();
+            if (mode !== 'logout') sessionStorage.setItem('authNotice', mode);
+            location.reload();
+        } catch { error.textContent = 'Не удалось связаться с сервером.'; }
+        finally { button.disabled = false; }
     }
-    socket.on('profileCreated', key => {
-        sessionStorage.setItem('newProfile', '1');
-        useKey(key);
-    });
+
+    function authForm(mode) {
+        const titles = { login: 'Вход', register: 'Регистрация', link: 'Привязать профиль', change: 'Смена пароля' };
+        open('auth', titles[mode]);
+        const form = document.createElement('form');
+        form.className = 'auth-form';
+        form.method = 'post';
+        const field = (name, label, type, autocomplete, max = 128) => {
+            const input = document.createElement('input');
+            Object.assign(input, { name, type, autocomplete, required: true, maxLength: max, spellcheck: false });
+            input.setAttribute('autocapitalize', 'none');
+            const wrapper = document.createElement('label');
+            wrapper.append(label, input);
+            form.append(wrapper);
+            return input;
+        };
+        const hint = message => {
+            const small = document.createElement('small');
+            small.textContent = message;
+            form.append(small);
+        };
+        const saved = mode === 'link' && localStorage.getItem('kartechKey');
+        if (mode === 'link') {
+            hint('Статистика сохранится. После привязки старый ключ перестанет действовать.');
+            if (!saved) field('key', 'Старый ключ', 'password', 'off', 64);
+        }
+        if (mode === 'change') field('oldPassword', 'Текущий пароль', 'password', 'current-password');
+        else {
+            const login = field('login', 'Логин', 'text', 'username', 16);
+            if (mode !== 'login') {
+                login.value = localStorage.getItem('bangName') || '';
+                hint('3–16 символов. Буквы, цифры, дефис или подчёркивание.');
+            }
+        }
+        const password = field('password', mode === 'change' ? 'Новый пароль' : 'Пароль', 'password',
+            mode === 'login' ? 'current-password' : 'new-password');
+        if (mode !== 'login') {
+            hint('От 8 символов. Сохраните пароль, восстановления по почте пока нет.');
+            field('confirm', 'Повторите пароль', 'password', 'new-password');
+        }
+        const error = document.createElement('div');
+        error.setAttribute('role','alert');
+        const submit = document.createElement('button');
+        submit.type = 'submit';
+        submit.textContent = { login:'Войти', register:'Создать профиль', link:'Привязать', change:'Сохранить пароль' }[mode];
+        form.append(error, submit);
+        form.onsubmit = event => {
+            event.preventDefault();
+            if (submit.disabled) return;
+            const values = Object.fromEntries(new FormData(form));
+            if (mode !== 'login' && password.value !== values.confirm) {
+                error.textContent = 'Пароли не совпадают.';
+                return;
+            }
+            delete values.confirm;
+            if (mode === 'link') values.key = (saved || values.key).trim().toLowerCase();
+            submitAuth(mode, values, submit, error);
+        };
+        body.append(form);
+        if (mode === 'login') {
+            action('Регистрация', () => authForm('register'));
+            action('Есть старый ключ', () => authForm('link'));
+        } else action('Назад', () => profile ? account() : authForm('login'));
+        form.querySelector('input').focus();
+    }
     function historyPanel() {
         open('history', 'Последние партии');
         action('К профилю', account);
@@ -149,62 +222,38 @@
             text(profile.name);
             text('Победы — ' + profile.wins + ' · Поражения — ' + profile.losses);
             action('Последние партии', historyPanel);
-            text('В этом браузере вход автоматический. Сохраните личный ключ перед выходом или сменой устройства. Он даёт доступ к профилю, храните его в секрете.');
-            action('Показать личный ключ', function () {
-                const field = document.createElement('input');
-                field.readOnly = true;
-                field.value = localStorage.getItem('kartechKey');
-                field.onclick = () => field.select();
-                this.replaceWith(field);
-                field.select();
-                action('Скопировать ключ', async function () {
-                    try {
-                        await navigator.clipboard.writeText(field.value);
-                        this.textContent = 'Ключ скопирован';
-                    } catch {
-                        field.select();
-                        this.textContent = 'Скопируйте выделенный ключ';
-                    }
+            if (profile.login) {
+                text('Логин — ' + profile.login);
+                action('Сменить пароль', () => authForm('change'));
+            } else {
+                text('Замените старый ключ логином и паролем, чтобы сохранить доступ с других устройств.');
+                action('Привязать профиль', () => authForm('link'));
+                action('Показать старый ключ', function () {
+                    const field = document.createElement('input');
+                    field.readOnly = true;
+                    field.value = localStorage.getItem('kartechKey') || '';
+                    this.replaceWith(field);
+                    field.select();
                 });
+            }
+            const error = document.createElement('p');
+            error.setAttribute('role','alert');
+            action(profile.login ? 'Выйти на всех устройствах' : 'Выйти из профиля', function () {
+                if (!profile.login && !confirm('Для повторного входа понадобится старый ключ. Вы сохранили его?')) return;
+                submitAuth('logout', {}, this, error);
             });
-            action('Выйти из профиля', () => useKey(null));
+            body.append(error);
             return;
         }
-        if (!$('menu').hidden) {
-            text('Профиль сохраняет победы, поражения и историю партий. Игра сама выдаст вам личный ключ.');
-            action('Создать профиль', () => send('createProfile'));
-            action('У меня есть ключ', keyLogin);
-            return;
-        }
-        keyLogin();
-    }
-    function keyLogin() {
-        open('profile', 'Вход в профиль');
-        text('На устройстве, где вы создали профиль, откройте «Профиль» → «Показать личный ключ». Скопируйте его сюда.');
-        text('Код комнаты из четырёх цифр нужен только для игры с друзьями.');
-        const field = document.createElement('input');
-        field.placeholder = 'Личный ключ';
-        field.type = 'password';
-        field.autocomplete = 'off';
-        field.maxLength = 64;
-        field.setAttribute('aria-label', field.placeholder);
-        body.append(field);
-        action('Войти по ключу', () => {
-            const key = field.value.trim().toLowerCase();
-            if (/^[a-f0-9]{64}$/.test(key)) useKey(key);
-            else field.setCustomValidity('Введите 64 символа ключа');
-            field.reportValidity();
-        });
-        field.oninput = () => field.setCustomValidity('');
-        if ($('menu').hidden) {
-            text('Впервые здесь? Играйте гостем, затем выберите «Профиль» → «Создать профиль».');
-            action('Вернуться к гостевой игре', () => dialog.close());
-        } else action('Назад', account);
+        text('Войдите или зарегистрируйтесь, чтобы сохранять результаты новых партий.');
+        action('Войти', () => authForm('login'));
+        action('Регистрация', () => authForm('register'));
     }
     socket.on('session', () => {
-        if (profile && sessionStorage.getItem('newProfile')) {
-            sessionStorage.removeItem('newProfile');
-            account();
+        const mode = sessionStorage.getItem('authNotice');
+        if (profile && mode) {
+            sessionStorage.removeItem('authNotice');
+            toast({ login:'Вы вошли в профиль', register:'Профиль создан', link:'Профиль привязан', change:'Пароль изменён' }[mode]);
         }
     });
     const lessons = [
@@ -302,7 +351,7 @@
         filter();
     }
     for (const button of document.querySelectorAll('[data-panel]')) {
-        button.onclick = () => ({ table, rooms, learn, profile: account })[button.dataset.panel]();
+        button.onclick = () => ({ table, rooms, learn, profile: account, signin: () => authForm('login'), register: () => authForm('register') })[button.dataset.panel]();
     }
     // Сначала регистрируем обработчики профиля, затем запрашиваем сессию.
     socket.connect();

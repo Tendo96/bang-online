@@ -12,7 +12,9 @@ const { playBot } = require('./bot');
 const { open } = require('./profiles');
 let profiles;
 let stopping = false;
+const { authRoutes, sessionToken, sameSite } = require('./auth');
 const app = express();
+if (process.env.RENDER) app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = new Server(server);
 
@@ -35,6 +37,14 @@ const ROOM_CODE_COUNT = 10000;
 const sessions = new Map();     // токен браузера -> сессия игрока
 const byPid = new Map();        // публичный id игрока -> сессия
 const rooms = new Map();        // код -> комната с участниками, партией и таймером решения
+
+authRoutes(app, () => profiles, id => {
+    const s = sessions.get('profile-' + id);
+    if (!s?.connected) return;
+    const socket = io.sockets.sockets.get(s.sid);
+    socket?.emit('sessionReplaced', true);
+    socket?.disconnect(true);
+});
 
 app.use(express.static(path.join(__dirname, '../public')));
 
@@ -179,8 +189,14 @@ function schedule(r, newAction = false) {
 // Resolve the key before accepting events. A database outage must not invalidate a key.
 io.use(async (socket, next) => {
     const key = socket.handshake.auth?.key;
-    if (key) {
-        try { socket.data.profile = await profiles.login(key); }
+    const headers = socket.handshake.headers;
+    if (!sameSite(headers)) return next(new Error('ORIGIN'));
+    const token = sessionToken(headers);
+    if (key || token) {
+        try {
+            socket.data.profile = await profiles.auth.resolve(token);
+            if (!socket.data.profile && key) socket.data.profile = await profiles.login(key);
+        }
         catch (error) {
             console.error('Ошибка входа в профиль', error.code);
             return next(new Error('PROFILE_UNAVAILABLE'));
@@ -241,20 +257,6 @@ io.on('connection', socket => {
             sessions.set(token, s); byPid.set(s.pid, s);
         } else if (!s.room && !s.profile) s.name = name;
         socket.emit('session', sessionInfo(s));
-    });
-
-    socket.on('createProfile', async () => {
-        const s = me();
-        if (!s || s.room || s.profile || s.createdProfile) return;
-        s.createdProfile = true;
-        try {
-            const key = await profiles.create(s.name);
-            if (me() === s && !s.room) socket.emit('profileCreated', key);
-            else s.createdProfile = false;
-        } catch {
-            s.createdProfile = false;
-            err('Не удалось создать профиль');
-        }
     });
 
     socket.on('profileHistory', async () => {

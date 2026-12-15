@@ -82,11 +82,15 @@
         <main id="login" class="screen">
             <h2>Заходите в салун</h2>
             <p class="sub">От 4 до 7 игроков · с друзьями или ботами</p>
+            <div class="auth-actions">
+                <button data-panel="signin">Войти</button>
+                <button class="ghost" data-panel="register">Регистрация</button>
+            </div>
+            <div class="guest-divider">или без регистрации</div>
             <label for="username">Имя за столом</label>
             <input id="username" type="text" maxlength="16" placeholder="Ваше имя" autocomplete="nickname">
             <button id="join-btn">Играть гостем</button>
-            <p class="sub">Для игры достаточно имени. Профиль для статистики можно создать позже.</p>
-            <button class="ghost" data-panel="profile">У меня уже есть профиль</button>
+            <p class="sub">Гостевые партии не попадают в статистику.</p>
         </main>
         <main id="menu" class="screen" hidden>
             <div class="identity">
