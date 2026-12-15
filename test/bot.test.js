@@ -171,6 +171,7 @@ test('every type of card has a situation where the bot actually uses it', () => 
         const marshal = game.byId('marshal');
         if (key === 'BEER' || key === 'SALOON') bot.hp = 2;
         if (key === 'PANIC' || key === 'CAT_BALOU') marshal.hand = [card('BANG')];
+        if (key === 'PRISON') game.recentTargets.push({from: 'deputy', to: bot.id});
         if (key === 'MISSED') game.pending = {type:'bang', from:marshal.id, cur:bot.id, needs:1};
         assert(playBot(game, bot.id).ok, key);
         assert(game.cardFlights.some(f => f.from === bot.id && f.card?.key === key), key);
@@ -316,6 +317,7 @@ test('the decision is unchanged when hidden roles and hidden hand faces are swap
         deputy.hand = [card(reverse ? 'BANG' : 'BEER')];
         other.hand = [card(reverse ? 'BEER' : 'BANG')];
         game.byId('weak').hp = 4;
+        game.attacksOnMarshal.set('other', {direct: 1, mass: 0});
         turn('marshal', 'DUEL', 'CAT_BALOU');
         assert(playBot(game, 'marshal').ok);
         return [game.cardFlights[0].card.key, game.cardFlights[0].to];
@@ -418,4 +420,314 @@ test('bots complete seeded games at every table size without trying illegal play
     }
     assert.equal(characters.size, 16);
     assert.deepEqual(played, new Set(Object.keys(cardTypes)));
+});
+
+test('renegade holds a shot while the last outlaw pressures a healthy Marshal, then intervenes', () => {
+    for (const hp of [4, 2]) {
+        const { game, turn } = setup();
+        game.byId('weak').alive = game.byId('deputy').alive = false;
+        game.byId('marshal').hp = hp;
+        turn('attacker', 'BANG');
+        game.cur.char = 'BART';
+        const bot = game.cur;
+        assert(playBot(game, bot.id).ok);
+        if (hp === 4) {
+            assert.equal(bot.hand.length, 1);
+            assert.notEqual(game.cur, bot);
+        } else {
+            assert.equal(game.pending.cur, 'other');
+        }
+    }
+});
+
+test('renegade targets a repeat attacker when two players attack a healthy Marshal', () => {
+    const { game, turn } = setup();
+    game.attacksOnMarshal.set('weak', {direct:1, mass:0});
+    game.byId('weak').hp = 4;
+    game.attacksOnMarshal.set('other', {direct:4, mass:0});
+    game.recentTargets.push({from:'deputy',to:'weak'});
+    turn('attacker', 'DUEL');
+    assert(playBot(game, 'attacker').ok);
+    assert.equal(game.pending.cur, 'other');
+});
+
+test('renegade saves mass attacks for the final pair instead of discarding them', () => {
+    const { game, turn } = setup();
+    turn('attacker', 'GATLING', 'DYNAMITE');
+    game.phase = 'discard';
+    game.cur.hp = 1;
+    game.cur.char = 'BART';
+    const bot = game.cur;
+    assert(playBot(game, bot.id).ok);
+    assert.equal(bot.hand[0].key, 'GATLING');
+});
+
+test('renegade weighs public team strength even with the same two attackers', () => {
+    for (const armed of [false, true]) {
+        const { game, turn } = setup();
+        for (const id of ['weak', 'other']) {
+            game.attacksOnMarshal.set(id, { direct: 1, mass: 0 });
+            if (armed) game.byId(id).table = [card('BARREL'), card('MUSTANG')];
+            game.byId(id).hp = 1;
+        }
+        game.recentTargets.push({ from: 'deputy', to: 'weak' });
+        turn('attacker', 'DUEL');
+        assert(playBot(game, 'attacker').ok);
+        assert.equal(game.pending.cur, armed ? 'weak' : 'deputy');
+    }
+});
+
+test('renegade only strips Marshal gear in a safe three-player endgame', () => {
+    for (const hp of [2, 4]) {
+        const { game, turn } = setup();
+        game.byId('weak').alive = game.byId('deputy').alive = false;
+        game.byId('other').hp = 2;
+        const marshal = game.byId('marshal');
+        marshal.hp = hp;
+        marshal.table = [card('BARREL')];
+        turn('attacker', 'PANIC');
+        const bot = game.cur;
+        assert(playBot(game, bot.id).ok);
+        assert.equal(marshal.table.length, hp === 4 ? 0 : 1);
+        assert.equal(bot.hand[0].key, hp === 4 ? 'BARREL' : 'PANIC');
+    }
+});
+
+test('renegade continues a recent conflict rather than starting an equivalent one', () => {
+    const { game, turn } = setup();
+    game.byId('weak').hp = 4;
+    game.recentTargets.push({ from: 'attacker', to: 'other' });
+    turn('attacker', 'PRISON');
+    assert(playBot(game, 'attacker').ok);
+    assert.equal(game.byId('other').table[0].key, 'PRISON');
+});
+
+test('renegade attacks remaining deputies after all outlaws have fallen', () => {
+    const game = new Game(Array.from({length: 7}, (_, i) => ({id: String(i), name: String(i)})));
+    game.players.forEach((p, i) => Object.assign(p, {
+        role: ['Отступник', 'Конвойный', 'Конвойный', 'Маршал', 'Головорез', 'Головорез', 'Головорез'][i],
+        alive: i < 4, hp: i < 4 ? 4 : 0, hand: [], table: [], char: 'BART'
+    }));
+    game.turn = 0;
+    game.phase = 'play';
+    game.pending = null;
+    game.cur.hand = [card('BANG')];
+    assert(playBot(game, '0').ok);
+    assert.equal(game.pending.cur, '1');
+});
+
+test('renegade keeps equipment that works with the character ability', () => {
+    for (const hero of ['LUCKY', 'PAUL']) {
+        const { game, turn } = setup();
+        turn('attacker', 'BARREL', 'MUSTANG');
+        const bot = game.cur;
+        bot.char = hero;
+        bot.hp = 1;
+        game.phase = 'discard';
+        assert(playBot(game, bot.id).ok);
+        assert.equal(bot.hand[0].key, hero === 'LUCKY' ? 'BARREL' : 'MUSTANG');
+    }
+});
+
+test('outlaws avoid blindly jailing unknown players, then follow a likely ally against a common target', () => {
+    for (const reverse of [false, true]) {
+        const { game, turn } = setup();
+        const weak = game.byId('weak'), deputy = game.byId('deputy');
+        if (reverse) [weak.role, deputy.role] = [deputy.role, weak.role];
+        weak.hand = [card(reverse ? 'MISSED' : 'BANG')];
+        turn('other', 'PRISON');
+        assert(playBot(game, 'other').ok);
+        assert.equal(game.byId('other').hand.length, 1);
+        game.attacksOnMarshal.set('weak', {direct: 1, mass: 0});
+        game.recentTargets.push({from: 'weak', to: 'attacker'});
+        turn('other', 'PRISON');
+        assert(playBot(game, 'other').ok);
+        assert.equal(game.byId('attacker').table[0].key, 'PRISON');
+    }
+});
+
+test('outlaws free an apparent ally without marking the rescue as an attack', () => {
+    for (const key of ['PANIC', 'CAT_BALOU']) {
+        const { game, turn } = setup();
+        const ally = game.byId('attacker');
+        ally.table = [card('BARREL'), card('PRISON')];
+        game.recentTargets.push({from: ally.id, to: 'marshal'});
+        turn('other', key);
+        assert(playBot(game, 'other').ok);
+        assert.deepEqual(ally.table.map(c => c.key), ['BARREL']);
+        assert.equal(game.recentTargets.length, 1);
+    }
+});
+
+test('outlaws remove distance protection before the Marshal weapon or hand', () => {
+    const { game, turn } = setup();
+    const m = game.byId('marshal');
+    m.hand = [card('BANG')];
+    m.table = [card('SCHOFIELD'), card('BARREL'), card('MUSTANG')];
+    turn('other', 'CAT_BALOU');
+    assert(playBot(game, 'other').ok);
+    assert.deepEqual(m.table.map(c => c.key), ['SCHOFIELD', 'BARREL']);
+});
+
+test('outlaws avoid mass damage to a wounded ally but mass attacks alone do not establish trust', () => {
+    for (const direct of [0, 1]) {
+        const { game, turn } = setup();
+        game.attacksOnMarshal.set('weak', {direct, mass: 2});
+        turn('other', 'GATLING');
+        assert(playBot(game, 'other').ok);
+        assert.equal(game.byId('other').hand.length, direct);
+    }
+});
+
+test('outlaws stop assuming allies remain after the last teammate is revealed', () => {
+    const { game, turn } = setup();
+    game.byId('weak').alive = false;
+    game.attacksOnMarshal.set('attacker', {direct: 2, mass: 0});
+    game.byId('attacker').hp = 1;
+    turn('other', 'PRISON');
+    assert(playBot(game, 'other').ok);
+    assert.equal(game.byId('attacker').table[0].key, 'PRISON');
+});
+
+test('Marshal remembers who opposed a now revealed outlaw and avoids that defender', () => {
+    const { game, turn } = setup();
+    game.byId('other').alive = false;
+    game.byId('deputy').hp = 1;
+    game.recentTargets.push({from: 'deputy', to: 'other'});
+    turn('marshal', 'DUEL');
+    assert(playBot(game, 'marshal').ok);
+    assert.equal(game.pending.cur, 'weak');
+});
+
+test('Marshal and deputy follow each other against a common threat despite a weaker alternative', () => {
+    for (const [bot, partner] of [['marshal', 'deputy'], ['deputy', 'marshal']]) {
+        const { game, turn } = setup();
+        for (const id of ['weak', 'other']) game.attacksOnMarshal.set(id, {direct: 1, mass: 0});
+        game.recentTargets.push({from: partner, to: 'other'});
+        turn(bot, 'DUEL');
+        assert(playBot(game, bot).ok);
+        assert.equal(game.pending.cur, 'other');
+    }
+});
+
+test('deputy prioritizes gear that puts the Marshal within enemy reach', () => {
+    for (const key of ['SCHOFIELD', 'SCOPE']) {
+        const { game, turn } = setup();
+        for (const id of ['weak', 'attacker']) game.attacksOnMarshal.set(id, {direct: 1, mass: 0});
+        game.byId('weak').hand = [card('BANG')];
+        game.byId('attacker').table = [card('MUSTANG'), card(key)];
+        turn('deputy', 'CAT_BALOU');
+        assert(playBot(game, 'deputy').ok);
+        assert.deepEqual(game.byId('attacker').table.map(c => c.key), ['MUSTANG']);
+        assert.equal(game.byId('weak').hand.length, 1);
+    }
+});
+
+test('a former defender who turns on the Marshal loses trust, even after healing him', () => {
+    const { game, turn } = setup();
+    game.byId('other').alive = false;
+    game.recentTargets.push({from: 'attacker', to: 'other'}, {from: 'attacker', to: 'marshal'});
+    game.marshalHealers.add('attacker');
+    game.recentTargets.push({from: 'weak', to: 'marshal'});
+    game.byId('weak').hp = 4;
+    turn('marshal', 'DUEL');
+    assert(playBot(game, 'marshal').ok);
+    assert.equal(game.pending.cur, 'attacker');
+});
+
+test('Marshal holds an attack without evidence against healthy unidentified players', () => {
+    const { game, turn } = setup();
+    game.byId('weak').hp = 4;
+    turn('marshal', 'BANG');
+    const bot = game.cur;
+    assert(playBot(game, bot.id).ok);
+    assert.equal(bot.hand.length, 1);
+    assert.notEqual(game.cur, bot);
+});
+
+test('Thomas only takes cover from discard when vulnerable and not already protected', () => {
+    for (const [hp, held, expected] of [[4, false, false], [2, true, false], [2, false, true]]) {
+        const { game, turn } = setup();
+        turn('other', ...(held ? ['MISSED'] : []));
+        const bot = game.cur;
+        Object.assign(bot, { char: 'PEDRO', hp });
+        game.deck = [card('BANG'), card('BEER')];
+        game.discard = [card('MISSED')];
+        game.drawForTurn(bot);
+        assert(playBot(game, bot.id).ok);
+        assert.equal(game.discard.length === 0, expected);
+    }
+});
+
+test('Paul removes a scope before another item to preserve extra distance', () => {
+    const { game, turn } = setup();
+    turn('other', 'CAT_BALOU');
+    game.cur.char = 'PAUL';
+    const marshal = game.byId('marshal');
+    marshal.table = [card('BARREL'), card('SCOPE')];
+    assert(playBot(game, game.cur.id).ok);
+    assert.deepEqual(marshal.table.map(c => c.key), ['BARREL']);
+});
+
+test('Gringo risks a hit only with health, recovery and enough cards to steal', () => {
+    for (const [hp, heal, size, risk] of [[3,true,2,true], [2,true,2,false], [3,false,2,false], [3,true,0,false]]) {
+        const { game, turn } = setup();
+        turn('marshal', 'BANG', ...['SCOPE', 'BARREL'].slice(0, size));
+        const bot = game.byId('other');
+        Object.assign(bot, { char: 'GRINGO', hp, maxHp: 3, hand: [card('MISSED'), ...(heal ? [card('BEER')] : [])] });
+        assert(game.play('marshal', 'BANG', bot.id).ok);
+        assert(playBot(game, bot.id).ok);
+        assert.equal(bot.hp, hp - Number(risk));
+        assert.equal(game.byId('marshal').hand.length, size - Number(risk));
+    }
+});
+
+test('Suzy plays her shot before the last duel and draws a fresh card', () => {
+    const { game, turn } = setup();
+    turn('other', 'DUEL', 'BANG');
+    const bot = game.cur;
+    bot.char = 'SUZY';
+    game.deck = [card('SCOPE')];
+    assert(playBot(game, bot.id).ok);
+    assert.equal(game.pending.type, 'bang');
+    assert(game.respond('marshal', null).ok);
+    assert(playBot(game, bot.id).ok);
+    assert.equal(game.pending.type, 'duel');
+    assert.equal(bot.hand[0].key, 'SCOPE');
+});
+
+test('Doc spends a used-up shot and a duplicate instead of cover', () => {
+    const { game, turn } = setup();
+    turn('other', 'MISSED', 'BANG', 'SCOPE');
+    const bot = game.cur;
+    bot.hp = 2;
+    bot.table = [card('SCOPE')];
+    game.bangUsed = true;
+    assert(playBot(game, bot.id).ok);
+    assert.equal(bot.hp, 3);
+    assert.deepEqual(bot.hand.map(c => c.key), ['MISSED']);
+});
+
+test('Kit keeps a shot and the scope that makes the Marshal reachable', () => {
+    const { game, turn } = setup();
+    turn('other');
+    game.cur.char = 'KIT';
+    game.byId('marshal').table = [card('MUSTANG')];
+    game.deck = [card('MISSED'), card('BANG'), card('SCOPE')];
+    game.drawForTurn(game.cur);
+    assert(playBot(game, game.cur.id).ok);
+    assert.equal(game.deck.at(-1).key, 'MISSED');
+});
+
+test('Lucky steals a barrel before a weapon and equips it', () => {
+    const { game, turn } = setup();
+    turn('deputy', 'PANIC');
+    const bot = game.cur;
+    bot.char = 'LUCKY';
+    game.byId('weak').table = [card('SCHOFIELD'), card('BARREL')];
+    game.attacksOnMarshal.set('weak', {direct:1, mass:0});
+    assert(playBot(game, bot.id).ok);
+    assert.equal(bot.hand[0].key, 'BARREL');
+    assert(playBot(game, bot.id).ok);
+    assert.equal(bot.table[0].key, 'BARREL');
 });

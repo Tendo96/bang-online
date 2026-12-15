@@ -340,7 +340,10 @@ class Game {
         const take = () => {
             this.stats.get(pid).cards++;
             p.hand.splice(p.hand.indexOf(c), 1);
-            if (needTarget) {
+            // Снятие тюрьмы помогает цели и не должно провоцировать ответную атаку.
+            const freed = (k === 'PANIC' || k === 'CAT_BALOU') &&
+                t.table.some(card => card.id === pickId && card.key === 'PRISON');
+            if (needTarget && !freed) {
                 this.recentTargets.push({ from: pid, to: t.id });
                 if (this.recentTargets.length > 24) this.recentTargets.shift();
             }

@@ -422,7 +422,9 @@ test('profile key restores the same player and records a result once across rema
     user.receive('changeBots', 1);
     user.receive('requestStartGame');
     const g = view.mock.calls.at(-1).this;
-    g.players[0].role = 'Головорез';
+    // Сохраняем состав ролей, даже когда Маршал случайно попал на первое место.
+    const outlaw = g.players.find(p => p.role === 'Головорез');
+    [g.players[0].role, outlaw.role] = [outlaw.role, g.players[0].role];
     g.winner = 'Головорезы';
     user.receive('rematch', g.id);
     user.receive('rematch', g.id);
