@@ -439,3 +439,22 @@ test('profile key restores the same player and records a result once across rema
     assert.equal(again.messages.get('session').pid, user.messages.get('session').pid);
     assert.equal(again.messages.get('session').profile.wins, 1);
 });
+
+test('guest-only games persist in the correct role category and aborts do not count', async t => {
+    const {open,host,guest,game,gameId} = table(t);
+    const fs = require('node:fs/promises');
+    const directory = await fs.mkdtemp(require('node:path').join(require('node:os').tmpdir(), 'kartech-guest-'));
+    const db = await open.start({url:null,directory});
+    t.after(async () => { await db.close(); await fs.rm(directory, { recursive:true, force:true }); });
+    game.winner = 'Головорезы';
+    host.receive('rematch',gameId);
+    host.receive('rematch',gameId);
+    await guest.receive('roleStats');
+    const expected = [{size:4,mode:'humans',games:1,wins:[0,null,1,0]}];
+    assert.deepEqual(guest.messages.get('roleStats'),expected);
+    host.receive('backToLobby',gameId);
+    host.receive('requestStartGame');
+    host.receive('finishGame',host.messages.get('state').gameId);
+    await host.receive('roleStats');
+    assert.deepEqual(host.messages.get('roleStats'),expected);
+});

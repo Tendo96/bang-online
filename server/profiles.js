@@ -35,7 +35,9 @@ async function sqlite(directory) {
 }
 
 // The old totals are a baseline. Each new game adds exactly one row per profile.
+const roleStats = require('./roleStats');
 const schema = [
+    roleStats.schema,
     `CREATE TABLE IF NOT EXISTS kartech_profiles (
         id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
         initial_wins INTEGER NOT NULL DEFAULT 0 CHECK (initial_wins >= 0),
@@ -87,6 +89,9 @@ async function copySqlite(db, directory) {
                 (profile_id,game_id,played_at,won,player_role,character_key,damage,healing,cards)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (profile_id,game_id) DO NOTHING`,
                 [r.profile_id,r.game_id,r.played_at,r.won,r.player_role,r.character_key,r.damage,r.healing,r.cards]);
+        }
+        if (source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kartech_rounds'").get()) {
+            for (const row of source.prepare('SELECT * FROM kartech_rounds').iterate()) await roleStats.saveRound(db, row);
         }
         source.exec('COMMIT');
     } finally { source.close(); }
@@ -150,7 +155,8 @@ async function open({ url = process.env.DATABASE_URL, directory = defaultDirecto
             FROM kartech_results WHERE profile_id = $1 ORDER BY played_at DESC, game_id LIMIT 10`, [id]);
     }
 
-    return { auth, dialect: db.dialect, imported, create, login, lookup, recordGame, recent, close: db.close };
+    return { saveRound: round => roleStats.saveRound(db, round), roleTotals: () => roleStats.totals(db),
+        auth, dialect: db.dialect, imported, create, login, lookup, recordGame, recent, close: db.close };
 }
 
 if (require.main === module) {

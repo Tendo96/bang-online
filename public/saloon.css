@@ -370,3 +370,27 @@
 .history-list .loss { color: #903523; }
 .history-list small { display: block; font: .8rem/1.4 system-ui, sans-serif; color: #523822; }
 .history-list time { white-space: nowrap; font: .78rem system-ui, sans-serif; color: #604932; }
+
+.role-stats { text-align: left; font: 600 15px/1.35 system-ui, sans-serif; color: #402618; }
+.role-stats select {
+    display: block; width: 100%; margin: 6px 0 12px; min-height: 44px;
+    background: #fff3d4; color: inherit; border: 1px solid #9a714c; border-radius: 6px; font-size: 16px;
+}
+.stat-sizes { display: grid; grid-template-columns: repeat(4,1fr); gap: 5px; }
+#tools-body .stat-sizes button {
+    margin: 0; padding: 5px 1px; border: 1px solid #a87b50;
+    background: #faedce; color: #622e17; font-size: 1.15rem;
+}
+#tools-body .stat-sizes button[aria-pressed=true] { background: #83361f; color: #fff5da; }
+.stat-sizes small { display: block; font: 12px system-ui; }
+.stat-line { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 10px; align-items: baseline; padding: 9px 0; }
+.stat-line span { text-align: right; font-size: .83rem; color: #69452e; }
+.stat-line strong { color: #76311b; min-width: 4em; text-align: right; }
+.stat-line i { display: block; background: #dbc39f; border-radius: 3px; height: 6px; grid-column: 1/-1; }
+.stat-line i i { background: #944226; }
+.role-stats > small { display: block; margin-top: 12px; color: #684229; font-weight: 400; }
+@media (max-width: 380px) {
+    .role-stats { font-size: 13px; }
+    .stat-line { column-gap: 4px; }
+    .stat-sizes small { font-size: 11px; }
+}

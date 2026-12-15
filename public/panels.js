@@ -181,6 +181,70 @@
         } else action('Назад', () => profile ? account() : authForm('login'));
         form.querySelector('input').focus();
     }
+    function roleStats() {
+        open('stats', 'Статистика ролей');
+        text('Загружаем результаты…');
+        send('roleStats');
+    }
+    socket.on('roleStats', rows => {
+        if (panel !== 'stats' || !dialog.open) return;
+        body.replaceChildren();
+        if (!rows) {
+            text('Не удалось получить данные.');
+            action('Повторить', roleStats);
+            return;
+        }
+        const box = document.createElement('section');
+        box.className = 'role-stats';
+        box.innerHTML = `<label>Завершённые партии
+            <select aria-label="Состав стола">
+                <option value="all">Все партии</option>
+                <option value="humans">Только люди</option>
+                <option value="bots">С ботами со старта</option>
+                <option value="assisted">С заменой или автопилотом</option>
+            </select></label>
+            <div class="stat-sizes" role="group" aria-label="Игроков за столом"></div>
+            <div aria-live="polite"></div>
+            <small>Каждая роль учитывается один раз за партию. Маршал и Конвойный побеждают вместе, даже если Конвойный выбыл.</small>`;
+        body.append(box);
+        const sizes = box.querySelector('.stat-sizes');
+        const output = box.querySelector('[aria-live]');
+        const filter = box.querySelector('select');
+        let size = 4;
+        function draw() {
+            const subset = rows.filter(r => filter.value === 'all' || filter.value === r.mode);
+            const count = n => subset.filter(r => r.size === n).reduce((total, r) => total + r.games, 0);
+            for (const button of sizes.children) {
+                const n = Number(button.value);
+                button.setAttribute('aria-pressed', String(n === size));
+                button.innerHTML = n + ' <small>' + (n === 4 ? 'игрока' : 'игроков') + '</small>';
+                button.title = 'Партий — ' + count(n);
+            }
+            const games = count(size);
+            output.innerHTML = '<p>' + (games ? 'Сыграно партий — ' + games : 'Пока нет завершённых партий') + '</p>';
+            const labels = ['Маршал','Конвойный','Головорез','Отступник'];
+            labels.forEach((role, i) => {
+                const wins = subset.filter(r => r.size === size).reduce((sum, r) => sum + (r.wins[i] || 0), 0);
+                const absent = size === 4 && role === 'Конвойный';
+                const percent = games ? wins * 100 / games : 0;
+                const line = document.createElement('div');
+                line.className = 'stat-line';
+                const percentage = percent.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%';
+                line.innerHTML = '<b>' + role + '</b>' + (absent ? '<span>Нет роли</span>' :
+                    '<span>' + (games ? wins + ' из ' + games : '—') + '</span><strong>' +
+                    (games ? percentage : '—') + '</strong><i><i style="width:' + percent + '%"></i></i>');
+                output.append(line);
+            });
+        }
+        for (const n of [4,5,6,7]) {
+            const button = btn('', () => { size = n; draw(); });
+            button.value = n;
+            sizes.append(button);
+        }
+        filter.onchange = draw;
+        draw();
+    });
+
     function historyPanel() {
         open('history', 'Последние партии');
         action('К профилю', account);
@@ -351,7 +415,7 @@
         filter();
     }
     for (const button of document.querySelectorAll('[data-panel]')) {
-        button.onclick = () => ({ table, rooms, learn, profile: account, signin: () => authForm('login'), register: () => authForm('register') })[button.dataset.panel]();
+        button.onclick = () => ({ table, rooms, learn, roleStats, profile: account, signin: () => authForm('login'), register: () => authForm('register') })[button.dataset.panel]();
     }
     // Сначала регистрируем обработчики профиля, затем запрашиваем сессию.
     socket.connect();

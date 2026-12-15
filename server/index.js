@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { Game } = require('./game');
+const { summarizeRound } = require('./roleStats');
 const { autoStep } = require('./autopilot');
 
 const { playBot } = require('./bot');
@@ -83,9 +84,11 @@ function sendTo(r, pid) {
 }
 const sendRoom = r => r.members.forEach(m => { if (!m.bot && online(m.id)) sendTo(r, m.id); });
 const saves = new Set();
-async function saveGame(gameId, results) {
+async function saveGame(round, results) {
+    const gameId = round.game_id;
     for (let attempt = 0; ; attempt++) {
         try {
+            await profiles.saveRound(round);
             await profiles.recordGame(gameId, results);
             break;
         } catch (error) {
@@ -116,14 +119,15 @@ function sendStates(r) {
     if (r.game.winner && !r.recorded) {
         r.recorded = true;
         const results = [];
-        for (const row of r.game.results()) {
+        const rows = r.game.results();
+        for (const row of rows) {
             const profile = byPid.get(row.id)?.profile;
             if (!profile) continue;
             const player = r.game.byId(row.id);
             results.push({ ...row, profileId: profile.id, role: player.role, character: player.char });
         }
-        if (results.length) {
-            const pending = saveGame(r.game.id, results);
+        if (profiles) {
+            const pending = saveGame(summarizeRound(r.game, rows, r.roundMode), results);
             saves.add(pending);
             pending.finally(() => saves.delete(pending));
         }
@@ -177,6 +181,7 @@ function schedule(r, newAction = false) {
             r.idlePlayers.add(actor);
             g.say(`${member.name} не отвечает. Включён автопилот`);
         }
+        if (mode !== 'bot' && r.roundMode === 'humans') r.roundMode = 'assisted';
         try { if (mode === 'bot') playBot(g, actor); else autoStep(g); } catch (e) { console.error(e); }
         r.revision++;
         schedule(r, true);
@@ -257,6 +262,18 @@ io.on('connection', socket => {
             sessions.set(token, s); byPid.set(s.pid, s);
         } else if (!s.room && !s.profile) s.name = name;
         socket.emit('session', sessionInfo(s));
+    });
+
+    socket.on('roleStats', async () => {
+        const s = me();
+        if (!s || s.loadingStats) return;
+        s.loadingStats = true;
+        try {
+            await flush();
+            const rows = await profiles.roleTotals();
+            if (me() === s) socket.emit('roleStats', rows);
+        } catch { socket.emit('roleStats', null); }
+        finally { s.loadingStats = false; }
     });
 
     socket.on('profileHistory', async () => {
@@ -353,6 +370,7 @@ io.on('connection', socket => {
             s.room = null;
             seat.bot = true;
             seat.substitute = true;
+            if (player.alive && r.roundMode === 'humans') r.roundMode = 'assisted';
             seat.name = nextBotName(r);
             if (player.alive) {
                 r.game.say(`${player.name} вышел из партии. Место занимает ${seat.name}`);
@@ -389,6 +407,7 @@ io.on('connection', socket => {
         r.recorded = false;
         r.idlePlayers.clear();
         r.paused = false;
+        r.roundMode = r.members.some(m => m.bot) ? 'bots' : 'humans';
         r.game = new Game(r.members);
         r.game.id = crypto.randomUUID();
         r.revision = 0;

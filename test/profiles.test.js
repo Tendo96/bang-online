@@ -128,3 +128,39 @@ for (const [dialect, url] of targets) {
         assert.equal((await db.recent(id)).length,1);
     });
 }
+
+for (const [dialect, url] of targets) {
+    test(dialect + ' role totals count teams once, split by size and bot activity, ignore repeat saves', async t => {
+        const { summarizeRound } = require('../server/roleStats');
+        const { Game } = require('../server/game');
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kartech-roles-'));
+        const db = await open({ url, directory });
+        t.after(async () => {
+            await db.close();
+            await fs.rm(directory, { recursive:true, force:true });
+        });
+        const before = await db.roleTotals();
+        for (const size of [4,5,6,7]) {
+            for (const [mode, winner] of [['humans','Головорезы'],['bots','Маршал и Конвойные'],['assisted','Отступник']]) {
+                const g = new Game(Array.from({length:size}, (_,i) => ({id:String(i), name:'Guest '+i})));
+                g.id = crypto.randomUUID();
+                g.winner = winner;
+                for (const p of g.players) if (p.role === 'Конвойный') p.alive = false;
+                const round = summarizeRound(g, g.results(), mode);
+                await Promise.all([db.saveRound(round), db.saveRound(round)]);
+            }
+        }
+        const totals = await db.roleTotals();
+        for (const size of [4,5,6,7]) {
+            for (const mode of ['humans','bots','assisted']) {
+                const same = r => r.size === size && r.mode === mode;
+                const prev = before.find(same);
+                const row = totals.find(same);
+                assert.equal(row.games - (prev?.games || 0), 1);
+                const win = Number(mode === 'bots');
+                assert.deepEqual(row.wins.map((n,i) => n === null ? null : n - (prev?.wins[i] || 0)),
+                    [win, size === 4 ? null : win, Number(mode === 'humans'), Number(mode === 'assisted')]);
+            }
+        }
+    });
+}

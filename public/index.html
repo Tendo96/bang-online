@@ -90,7 +90,7 @@
             <label for="username">Имя за столом</label>
             <input id="username" type="text" maxlength="16" placeholder="Ваше имя" autocomplete="nickname">
             <button id="join-btn">Играть гостем</button>
-            <p class="sub">Гостевые партии не попадают в статистику.</p>
+            <p class="sub">Личная история доступна только с профилем.</p>
         </main>
         <main id="menu" class="screen" hidden>
             <div class="identity">
@@ -111,6 +111,7 @@
                 <input type="text" id="code-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="4 цифры" autocomplete="off">
                 <button id="enter-btn">Войти</button>
             </div>
+            <button class="ghost" data-panel="roleStats">Статистика ролей</button>
         </main>
         <main id="lobby" class="screen" hidden>
             <div class="room-top">
